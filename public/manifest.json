@@ -1,0 +1,16 @@
+{
+  "name": "ZPayAI — Private AI paid in Zcash",
+  "short_name": "ZPayAI",
+  "description": "Zero-account, zero-retention AI storefront settled via Zcash shielded ZIP-321 requests and Overpay metered inference.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F5F1",
+  "theme_color": "#F6F5F1",
+  "icons": [
+    {
+      "src": "/brand/zpay-emblem.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

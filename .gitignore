@@ -1,0 +1,33 @@
+# Environment variables and secrets (NEVER commit to Git!)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.seed
+*mnemonic*
+*wallet*.dat
+*secret*
+
+# Dependencies & build artifacts
+node_modules/
+.next/
+dist/
+build/
+out/
+.vercel/
+coverage/
+tsconfig.tsbuildinfo
+next-env.d.ts
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
