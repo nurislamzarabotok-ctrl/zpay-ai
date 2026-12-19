@@ -6,7 +6,7 @@
 > **Sponsored Challenge:** Overpay.com Challenge — Open for Business  
 > **License:** MIT ([LICENSE](./LICENSE))  
 > **Built for:** Zcash Build Weekend 2026 (December 19–20, 2026)  
-> **Live Demo URL:** *(deploying to Vercel — link added before final commit)*  
+> **Live Demo URL:** https://zpay-ai.vercel.app  
 > **Demo Video (≤ 3 min):** *(link from `https://t.me/zcashkz/595` added before submission)*
 
 ---
@@ -151,7 +151,7 @@ npm run start
 npm test
 npm run typecheck
 ```
-**Expected results:** All **23 automated unit tests** (`src/lib/zcash/zip321.test.ts` — 13 tests; `src/lib/security/security.test.ts` — 10 tests) pass — verifying Unified/Sapling/Transparent address rules, privacy warnings, UTF-8/Kazakh/Cyrillic Base64URL memo round-trips, exact 512-byte vs 513-byte boundary checks, ZIP-321 amount limits, SHA-256 Selective Disclosure Receipts, self-funding surplus math, model whitelisting, rate limiting, Bearer redaction, Private Browser SSRF protection, artifact path traversal guards, platform embed resolution, and truncation/Word formatting — and `tsc --noEmit` exits with 0 errors.
+**Expected results:** All **24 automated unit tests** (`src/lib/zcash/zip321.test.ts` — 13 tests; `src/lib/security/security.test.ts` — 11 tests) pass — verifying Unified/Sapling/Transparent address rules, privacy warnings, UTF-8/Kazakh/Cyrillic Base64URL memo round-trips, exact 512-byte vs 513-byte boundary checks, ZIP-321 amount limits, SHA-256 Selective Disclosure Receipts, stateless HMAC-SHA256 invoice token signing/tamper rejection, self-funding surplus math, model whitelisting, rate limiting, Bearer redaction, Private Browser SSRF protection, artifact path traversal guards, platform embed resolution, and truncation/Word formatting — and `tsc --noEmit` exits with 0 errors.
 
 ### Manual End-to-End Verification
 1. Open the **Chat** tab, choose **Private (RAM)** or **Saved** mode, pick a model (e.g., `Claude Haiku · Anthropic`), optionally enable **Amazon Search ($0.03)**, and send a prompt.
@@ -188,4 +188,4 @@ npm run typecheck
 - **Repository URL:** *(add public GitHub repository URL before final push)*
 - **Submitted version:** Exact 40-character commit hash (`git rev-parse HEAD`) submitted via `https://buildz.cash/submit`.
 - **Demo Video:** *(add `https://t.me/zcashkz/...` link once posted in `https://t.me/zcashkz/595`)*
-- **Live Application URL:** *(add Vercel production URL once deployed)*
+- **Live Application URL:** https://zpay-ai.vercel.app
