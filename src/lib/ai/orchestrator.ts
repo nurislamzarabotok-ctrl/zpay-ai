@@ -10,6 +10,13 @@ import {
 } from "@/lib/artifacts/parser";
 import { runPrivateWebSearch, searchDuckDuckGo } from "@/lib/browser/search";
 import {
+  DirectProviderKeys,
+  executeGeminiDirect,
+  executeOpenRouterDirect,
+  isGeminiDirectConfigured,
+  isOpenRouterConfigured,
+} from "@/lib/ai/directProviders";
+import {
   AgentStepTrace,
   buildOverpayAmazonUrl,
   executeOverpayInferenceOrder,
@@ -39,6 +46,7 @@ export interface OrchestratorInput {
   useWebSearch: boolean;
   useFileGenerator: boolean;
   spendAuthorizationId?: string;
+  byok?: DirectProviderKeys;
 }
 
 export interface OrchestratorResult {
@@ -479,8 +487,11 @@ export async function orchestratePrivateChat(
 ): Promise<OrchestratorResult> {
   const startedAt = Date.now();
   const deadlineMs = startedAt + TOTAL_DEADLINE_MS;
+  const hasOverpay = isOverpayConfigured();
+  const hasGemini = isGeminiDirectConfigured(input.byok);
+  const hasOpenRouter = isOpenRouterConfigured(input.byok);
 
-  if (!isOverpayConfigured()) {
+  if (!hasOverpay && !hasGemini && !hasOpenRouter) {
     return buildSandboxReply(input, startedAt);
   }
 
@@ -629,23 +640,153 @@ export async function orchestratePrivateChat(
     content: turnParts.join("\n\n").slice(0, 16_000),
   };
 
-  // 4. Primary Resilient Inference
-  const attemptQueue = buildAttemptQueue({
-    requestedModel: input.requestedModel,
-    heavyTask,
-  });
+  // 4. Primary Multi-Provider Execution (Direct 65K Gemini / OpenRouter / Overpay + Automatic Turbo Failover)
+  let mainRes: OverpayOrderResult;
+  const isDirectGeminiReq = input.requestedModel.startsWith("direct:");
+  const isOpenRouterReq = input.requestedModel.startsWith("or:");
 
-  const mainRes = await runResilientInference({
-    attemptQueue,
-    requestedModel: input.requestedModel,
-    maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
-    spendAuthorizationId: input.spendAuthorizationId,
-    sessionId: input.invoiceId,
-    deadlineMs,
-    perAttemptCapMs: heavyTask ? 50_000 : 35_000,
-    systemPrompt,
-    messages: enrichedMessages,
-  });
+  if (isDirectGeminiReq) {
+    if (hasGemini) {
+      mainRes = await executeGeminiDirect({
+        modelId: input.requestedModel,
+        systemPrompt,
+        messages: enrichedMessages,
+        reasoningLevel: input.reasoningLevel,
+        maxOutputTokens: heavyTask ? 65536 : 16384,
+        byok: input.byok,
+        timeoutMs: Math.min(60_000, deadlineMs - Date.now() - 2_000),
+      });
+    } else if (hasOverpay) {
+      // Graceful fallback to Overpay if GEMINI_API_KEY is not configured yet
+      const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask });
+      mainRes = await runResilientInference({
+        attemptQueue: fallbackQueue,
+        requestedModel: input.requestedModel,
+        maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+        spendAuthorizationId: input.spendAuthorizationId,
+        sessionId: input.invoiceId,
+        deadlineMs,
+        perAttemptCapMs: heavyTask ? 50_000 : 35_000,
+        systemPrompt,
+        messages: enrichedMessages,
+      });
+    } else {
+      throw new OverpayApiError(
+        "Add GEMINI_API_KEY in .env.local or Settings → Models (BYOK) to use Direct Gemini 65K.",
+        400,
+        "missing_gemini_key"
+      );
+    }
+  } else if (isOpenRouterReq) {
+    if (hasOpenRouter) {
+      try {
+        mainRes = await executeOpenRouterDirect({
+          modelId: input.requestedModel,
+          systemPrompt,
+          messages: enrichedMessages,
+          maxOutputTokens: heavyTask ? 32768 : 8192,
+          byok: input.byok,
+          timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
+        });
+      } catch (err) {
+        if (input.requestedModel !== "or:openrouter/free") {
+          mainRes = await executeOpenRouterDirect({
+            modelId: "or:openrouter/free",
+            systemPrompt,
+            messages: enrichedMessages,
+            maxOutputTokens: 16384,
+            byok: input.byok,
+            timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 2_000),
+          });
+        } else {
+          throw err;
+        }
+      }
+    } else if (hasOverpay) {
+      const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask });
+      mainRes = await runResilientInference({
+        attemptQueue: fallbackQueue,
+        requestedModel: input.requestedModel,
+        maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+        spendAuthorizationId: input.spendAuthorizationId,
+        sessionId: input.invoiceId,
+        deadlineMs,
+        perAttemptCapMs: heavyTask ? 50_000 : 35_000,
+        systemPrompt,
+        messages: enrichedMessages,
+      });
+    } else {
+      throw new OverpayApiError(
+        "Add OPENROUTER_API_KEY in .env.local or Settings → Models (BYOK) to use OpenRouter.",
+        400,
+        "missing_openrouter_key"
+      );
+    }
+  } else if (hasOverpay) {
+    // Primary Hackathon Path: Overpay Metered AI first!
+    // If Gemini/OpenRouter turbo keys are configured, keep Overpay attempts snappy (max 3 tries)
+    // so transient Overpay gateway outages fail over instantaneously to 65K Turbo!
+    const rawQueue = buildAttemptQueue({
+      requestedModel: input.requestedModel,
+      heavyTask,
+    });
+    const attemptQueue = hasGemini || hasOpenRouter ? rawQueue.slice(0, 3) : rawQueue;
+    try {
+      mainRes = await runResilientInference({
+        attemptQueue,
+        requestedModel: input.requestedModel,
+        maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+        spendAuthorizationId: input.spendAuthorizationId,
+        sessionId: input.invoiceId,
+        deadlineMs: hasGemini || hasOpenRouter ? Math.min(deadlineMs, Date.now() + 55_000) : deadlineMs,
+        perAttemptCapMs: heavyTask ? 45_000 : 32_000,
+        systemPrompt,
+        messages: enrichedMessages,
+      });
+    } catch (overpayErr) {
+      if (hasGemini && deadlineMs - Date.now() >= 15_000) {
+        mainRes = await executeGeminiDirect({
+          modelId: "direct:gemini-2.5-flash",
+          systemPrompt,
+          messages: enrichedMessages,
+          reasoningLevel: input.reasoningLevel,
+          maxOutputTokens: heavyTask ? 65536 : 16384,
+          byok: input.byok,
+          timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
+        });
+      } else if (hasOpenRouter && deadlineMs - Date.now() >= 15_000) {
+        mainRes = await executeOpenRouterDirect({
+          modelId: heavyTask ? "or:qwen/qwen3-coder:free" : "or:openrouter/free",
+          systemPrompt,
+          messages: enrichedMessages,
+          maxOutputTokens: 16384,
+          byok: input.byok,
+          timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
+        });
+      } else {
+        throw overpayErr;
+      }
+    }
+  } else if (hasGemini) {
+    mainRes = await executeGeminiDirect({
+      modelId: "direct:gemini-2.5-flash",
+      systemPrompt,
+      messages: enrichedMessages,
+      reasoningLevel: input.reasoningLevel,
+      maxOutputTokens: heavyTask ? 65536 : 16384,
+      byok: input.byok,
+      timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
+    });
+  } else {
+    mainRes = await executeOpenRouterDirect({
+      modelId: "or:openrouter/free",
+      systemPrompt,
+      messages: enrichedMessages,
+      maxOutputTokens: 16384,
+      byok: input.byok,
+      timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
+    });
+  }
 
   let fullOutput = mainRes.output;
   let lastUsage = mainRes.usage || {};

@@ -30,9 +30,12 @@ describe("System Security Guards", () => {
     expect(headers["X-Robots-Tag"]).toContain("noindex");
   });
 
-  it("whitelists approved Overpay models and rejects arbitrary model strings", () => {
+  it("whitelists approved Overpay & Direct Turbo models and rejects arbitrary model strings", () => {
     expect(isAllowedModel("~anthropic/claude-haiku-latest")).toBe(true);
     expect(isAllowedModel("~openai/gpt-mini-latest")).toBe(true);
+    expect(isAllowedModel("direct:gemini-2.5-flash")).toBe(true);
+    expect(isAllowedModel("or:qwen/qwen3-coder:free")).toBe(true);
+    expect(isAllowedModel("~x-ai/grok-latest")).toBe(true);
     expect(isAllowedModel("malicious/unlisted-model")).toBe(false);
     expect(isAllowedModel("")).toBe(false);
     expect(isAllowedModel(null)).toBe(false);
@@ -67,12 +70,17 @@ describe("System Security Guards", () => {
     expect(isSafeZcashUri("javascript:alert(1)")).toBe(false);
   });
 
-  it("redacts Bearer tokens and API keys from error messages", () => {
+  it("redacts Bearer tokens, Overpay, Gemini, and OpenRouter API keys from error messages", () => {
     const safe = sanitizeErrorMessage(
-      new Error("Upstream failed with Authorization: Bearer ovp_secret_1234567890abcdef")
+      new Error(
+        "Failed with Authorization: Bearer ovp_secret_1234567890abcdef and AIzaSyDummySecretKey123456789012345 and sk-or-v1-1234567890abcdef123456"
+      )
     );
     expect(safe).not.toContain("ovp_secret_1234567890abcdef");
+    expect(safe).not.toContain("AIzaSyDummySecretKey123456789012345");
+    expect(safe).not.toContain("sk-or-v1-1234567890abcdef123456");
     expect(safe).toContain("[REDACTED]");
+    expect(safe).toContain("[REDACTED_KEY]");
   });
 
   it("enforces sliding-window rate limits per client key", () => {

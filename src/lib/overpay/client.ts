@@ -5,8 +5,9 @@ export interface OverpayModelSpec {
   id: string;
   label: string;
   provider: string;
+  engine?: "auto" | "overpay" | "gemini" | "openrouter";
   estCentsPerCall: number;
-  /** Empirically verified max_tokens accepted reliably on Overpay */
+  /** Empirically verified max_tokens accepted reliably by the provider */
   maxTokens: number;
   authCents: number;
   /** True if the upstream model burns hidden reasoning_tokens out of max_tokens */
@@ -14,82 +15,159 @@ export interface OverpayModelSpec {
 }
 
 /**
- * Curated, whitelisted Overpay AI Inference catalog ordered by empirically benchmarked
- * visible-output reliability, speed, and zero-hang stability.
+ * Curated, whitelisted multi-provider AI catalog:
+ * - Overpay Metered AI (primary Zcash self-funding billing layer)
+ * - Direct Google Gemini 2.5 (65K output tokens turbo / zero-downtime failover)
+ * - OpenRouter Gateway (100+ models including free high-limit coders)
  */
 export const OVERPAY_MODELS: readonly OverpayModelSpec[] = [
   {
     id: "auto",
-    label: "Auto (Smart Router · Best Live)",
+    label: "Auto (Smart Router · Overpay + 65K Failover)",
     provider: "ZPayAI",
+    engine: "auto",
     estCentsPerCall: 1,
-    maxTokens: 4096,
+    maxTokens: 65536,
     authCents: 100,
   },
+  // Direct High-Limit Google Gemini (65K output tokens!)
+  {
+    id: "direct:gemini-2.5-flash",
+    label: "Gemini 2.5 Flash (65K · Direct Turbo)",
+    provider: "Google Direct",
+    engine: "gemini",
+    estCentsPerCall: 0,
+    maxTokens: 65536,
+    authCents: 0,
+  },
+  {
+    id: "direct:gemini-2.5-pro",
+    label: "Gemini 2.5 Pro (65K · Deep Coding)",
+    provider: "Google Direct",
+    engine: "gemini",
+    estCentsPerCall: 0,
+    maxTokens: 65536,
+    authCents: 0,
+  },
+  // OpenRouter Multi-Model Gateway (Free & Paid)
+  {
+    id: "or:qwen/qwen3-coder:free",
+    label: "Qwen3 Coder (32K · OpenRouter Free)",
+    provider: "OpenRouter",
+    engine: "openrouter",
+    estCentsPerCall: 0,
+    maxTokens: 32768,
+    authCents: 0,
+  },
+  {
+    id: "or:deepseek/deepseek-r1-0528:free",
+    label: "DeepSeek R1 (OpenRouter Free)",
+    provider: "OpenRouter",
+    engine: "openrouter",
+    estCentsPerCall: 0,
+    maxTokens: 16384,
+    authCents: 0,
+  },
+  {
+    id: "or:openrouter/free",
+    label: "OpenRouter Auto (100+ Models)",
+    provider: "OpenRouter",
+    engine: "openrouter",
+    estCentsPerCall: 0,
+    maxTokens: 16384,
+    authCents: 0,
+  },
+  // Overpay Metered AI Inference Models (Zcash Self-Funding)
   {
     id: "~openai/gpt-luna-latest",
-    label: "GPT-6 Luna (Flagship · Fast & 3D Code)",
-    provider: "OpenAI",
+    label: "GPT-6 Luna (Overpay · OpenAI)",
+    provider: "Overpay · OpenAI",
+    engine: "overpay",
     estCentsPerCall: 2,
     maxTokens: 4096,
     authCents: 100,
   },
   {
     id: "meta-llama/llama-3.3-70b-instruct",
-    label: "Llama 3.3 70B (0% Hidden Reasoning)",
-    provider: "Meta",
+    label: "Llama 3.3 70B (Overpay · Meta)",
+    provider: "Overpay · Meta",
+    engine: "overpay",
     estCentsPerCall: 1,
     maxTokens: 4096,
     authCents: 100,
   },
   {
     id: "~openai/gpt-mini-latest",
-    label: "GPT Mini (Balanced · OpenAI)",
-    provider: "OpenAI",
+    label: "GPT Mini (Overpay · OpenAI)",
+    provider: "Overpay · OpenAI",
+    engine: "overpay",
     estCentsPerCall: 1,
     maxTokens: 4096,
     authCents: 100,
   },
   {
     id: "~google/gemini-flash-latest",
-    label: "Gemini Flash (Fast · Google)",
-    provider: "Google",
+    label: "Gemini Flash (Overpay · Google)",
+    provider: "Overpay · Google",
+    engine: "overpay",
     estCentsPerCall: 1,
     maxTokens: 4096,
     authCents: 100,
   },
   {
     id: "~anthropic/claude-haiku-latest",
-    label: "Claude Haiku (Quick Chat · Anthropic)",
-    provider: "Anthropic",
+    label: "Claude Haiku (Overpay · Anthropic)",
+    provider: "Overpay · Anthropic",
+    engine: "overpay",
     estCentsPerCall: 1,
     maxTokens: 4096,
     authCents: 40,
     heavyReasoningBurn: true,
   },
   {
+    id: "~anthropic/claude-sonnet-latest",
+    label: "Claude Sonnet (Overpay · Anthropic)",
+    provider: "Overpay · Anthropic",
+    engine: "overpay",
+    estCentsPerCall: 4,
+    maxTokens: 4096,
+    authCents: 120,
+  },
+  {
     id: "~deepseek/deepseek-flash-latest",
-    label: "DeepSeek Flash (16K Reasoning)",
-    provider: "DeepSeek",
+    label: "DeepSeek Flash (Overpay · DeepSeek)",
+    provider: "Overpay · DeepSeek",
+    engine: "overpay",
     estCentsPerCall: 1,
     maxTokens: 16384,
     authCents: 100,
     heavyReasoningBurn: true,
   },
   {
-    id: "~anthropic/claude-sonnet-latest",
-    label: "Claude Sonnet (Deep Coding · Anthropic)",
-    provider: "Anthropic",
-    estCentsPerCall: 4,
+    id: "~x-ai/grok-latest",
+    label: "Grok Latest (Overpay · xAI)",
+    provider: "Overpay · xAI",
+    engine: "overpay",
+    estCentsPerCall: 2,
     maxTokens: 4096,
-    authCents: 120,
+    authCents: 100,
+  },
+  {
+    id: "mistralai/mistral-large-2512",
+    label: "Mistral Large (Overpay · Mistral)",
+    provider: "Overpay · Mistral",
+    engine: "overpay",
+    estCentsPerCall: 2,
+    maxTokens: 4096,
+    authCents: 100,
   },
 ] as const;
 
 export function getModelSpec(modelId: string): OverpayModelSpec {
   return (
     OVERPAY_MODELS.find((m) => m.id === modelId) ||
-    OVERPAY_MODELS[1] // GPT-6 Luna default
+    OVERPAY_MODELS.find((m) => m.id === "~openai/gpt-luna-latest") ||
+    OVERPAY_MODELS[0]
   );
 }
 

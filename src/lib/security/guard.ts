@@ -144,7 +144,9 @@ export function sanitizeErrorMessage(err: unknown, fallback = "Request failed.")
   const raw = err instanceof Error ? err.message : typeof err === "string" ? err : fallback;
   return raw
     .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [REDACTED]")
-    .replace(/(ovp|sk|pk|key)_[A-Za-z0-9_\-]{8,}/gi, "[REDACTED_KEY]")
+    .replace(/AIza[0-9A-Za-z_\-]{20,}/g, "[REDACTED_KEY]")
+    .replace(/(sk-or-v1|ovp|sk|pk|key)_[A-Za-z0-9_\-]{8,}/gi, "[REDACTED_KEY]")
+    .replace(/sk-or-v1-[A-Za-z0-9_\-]{12,}/gi, "[REDACTED_KEY]")
     .slice(0, 300);
 }
 

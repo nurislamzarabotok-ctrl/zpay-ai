@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
       useWebSearch?: boolean;
       useFileGenerator?: boolean;
       spendAuthorizationId?: string;
+      byok?: { geminiKey?: string; openrouterKey?: string };
     };
 
     const invoiceId = body.invoiceId?.trim();
@@ -99,6 +100,19 @@ export async function POST(req: NextRequest) {
       useWebSearch: Boolean(body.useWebSearch),
       useFileGenerator: body.useFileGenerator !== false,
       spendAuthorizationId: body.spendAuthorizationId || undefined,
+      byok:
+        body.byok && typeof body.byok === "object"
+          ? {
+              geminiKey:
+                typeof body.byok.geminiKey === "string"
+                  ? body.byok.geminiKey.trim().slice(0, 160)
+                  : undefined,
+              openrouterKey:
+                typeof body.byok.openrouterKey === "string"
+                  ? body.byok.openrouterKey.trim().slice(0, 160)
+                  : undefined,
+            }
+          : undefined,
     });
 
     const priorCost = invoice.overpayCostCents ?? 0;

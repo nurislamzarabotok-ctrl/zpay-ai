@@ -999,6 +999,73 @@ export function SettingsModal({
                     </button>
                   </div>
                 </div>
+
+                {/* Optional Direct High-Limit API Keys (BYOK — Local Browser Only) */}
+                <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]/40 p-4">
+                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    {locale === "ru"
+                      ? "Прямые высоколимитные API (BYOK · 65K токенов)"
+                      : locale === "kz"
+                        ? "Тікелей жоғары лимитті API (BYOK · 65K токен)"
+                        : "Direct High-Limit APIs (BYOK · 65K Tokens)"}
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                    {locale === "ru"
+                      ? "Опционально: ключи хранятся только в вашем браузере (не на сервере). Открывают Gemini 2.5 (65K токенов) и 100+ моделей OpenRouter, а также страхуют Auto-режим."
+                      : locale === "kz"
+                        ? "Қосымша: кілттер тек браузеріңізде сақталады (серверде емес). Gemini 2.5 (65K) және OpenRouter 100+ модельдерін ашады."
+                        : "Optional: keys stay strictly in your browser (never stored on server). Unlocks Gemini 2.5 (65K output) & 100+ OpenRouter models plus instant Auto failover."}
+                  </p>
+                  <div className="mt-3 space-y-2.5">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          Google Gemini API Key (65K · Free tier)
+                        </span>
+                        <a
+                          href="https://aistudio.google.com/apikey"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[var(--accent-gold)] underline"
+                        >
+                          aistudio.google.com
+                        </a>
+                      </div>
+                      <input
+                        type="password"
+                        value={settings.byokGeminiKey || ""}
+                        onChange={(e) => onUpdateSettings({ byokGeminiKey: e.target.value })}
+                        placeholder="AIza..."
+                        autoComplete="off"
+                        className="w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent-gold)]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-[var(--text-primary)]">
+                          OpenRouter API Key (Qwen3 Coder / DeepSeek / 100+ models)
+                        </span>
+                        <a
+                          href="https://openrouter.ai/keys"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[var(--accent-gold)] underline"
+                        >
+                          openrouter.ai
+                        </a>
+                      </div>
+                      <input
+                        type="password"
+                        value={settings.byokOpenRouterKey || ""}
+                        onChange={(e) => onUpdateSettings({ byokOpenRouterKey: e.target.value })}
+                        placeholder="sk-or-v1-..."
+                        autoComplete="off"
+                        className="w-full rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent-gold)]"
+                      />
+                    </div>
+                  </div>
+                </div>
               </>
             )}
 

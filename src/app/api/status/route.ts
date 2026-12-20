@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import QRCode from "qrcode";
+import {
+  isGeminiDirectConfigured,
+  isOpenRouterConfigured,
+} from "@/lib/ai/directProviders";
 import { noStoreHeaders, sanitizeErrorMessage } from "@/lib/security/guard";
 import {
   getAllowanceAddress,
@@ -92,6 +96,11 @@ export async function GET() {
       networkDefault: process.env.ZCASH_NETWORK === "mainnet" ? "mainnet" : "testnet",
       quote,
       overpay: overpayStatus,
+      providers: {
+        overpay: overpayStatus.connected,
+        geminiDirect: isGeminiDirectConfigured(),
+        openrouter: isOpenRouterConfigured(),
+      },
       models: OVERPAY_MODELS,
       services,
       economics,

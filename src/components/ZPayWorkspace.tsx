@@ -194,14 +194,21 @@ type TabKey = "workspace" | "treasury" | "payQr";
 const LOCALES: Locale[] = ["en", "ru", "kz"];
 
 const FALLBACK_MODELS: OverpayModel[] = [
-  { id: "auto", label: "Auto (Smart Router · Best Live)", provider: "ZPayAI", estCentsPerCall: 1 },
-  { id: "~openai/gpt-luna-latest", label: "GPT-6 Luna (Flagship · Fast & 3D Code)", provider: "OpenAI", estCentsPerCall: 2 },
-  { id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B (0% Hidden Reasoning)", provider: "Meta", estCentsPerCall: 1 },
-  { id: "~openai/gpt-mini-latest", label: "GPT Mini (Balanced · OpenAI)", provider: "OpenAI", estCentsPerCall: 1 },
-  { id: "~google/gemini-flash-latest", label: "Gemini Flash (Fast · Google)", provider: "Google", estCentsPerCall: 1 },
-  { id: "~anthropic/claude-haiku-latest", label: "Claude Haiku (Quick Chat · Anthropic)", provider: "Anthropic", estCentsPerCall: 1 },
-  { id: "~deepseek/deepseek-flash-latest", label: "DeepSeek Flash (16K Reasoning)", provider: "DeepSeek", estCentsPerCall: 1 },
-  { id: "~anthropic/claude-sonnet-latest", label: "Claude Sonnet (Deep Coding · Anthropic)", provider: "Anthropic", estCentsPerCall: 4 },
+  { id: "auto", label: "Auto (Overpay + 65K Failover)", provider: "ZPayAI", estCentsPerCall: 1 },
+  { id: "direct:gemini-2.5-flash", label: "Gemini 2.5 Flash (65K Turbo)", provider: "Google Direct", estCentsPerCall: 0 },
+  { id: "direct:gemini-2.5-pro", label: "Gemini 2.5 Pro (65K Coding)", provider: "Google Direct", estCentsPerCall: 0 },
+  { id: "or:qwen/qwen3-coder:free", label: "Qwen3 Coder (32K Free)", provider: "OpenRouter", estCentsPerCall: 0 },
+  { id: "or:deepseek/deepseek-r1-0528:free", label: "DeepSeek R1 (Free)", provider: "OpenRouter", estCentsPerCall: 0 },
+  { id: "or:openrouter/free", label: "OpenRouter Auto (100+ Models)", provider: "OpenRouter", estCentsPerCall: 0 },
+  { id: "~openai/gpt-luna-latest", label: "GPT-6 Luna", provider: "Overpay · OpenAI", estCentsPerCall: 2 },
+  { id: "meta-llama/llama-3.3-70b-instruct", label: "Llama 3.3 70B", provider: "Overpay · Meta", estCentsPerCall: 1 },
+  { id: "~openai/gpt-mini-latest", label: "GPT Mini", provider: "Overpay · OpenAI", estCentsPerCall: 1 },
+  { id: "~google/gemini-flash-latest", label: "Gemini Flash", provider: "Overpay · Google", estCentsPerCall: 1 },
+  { id: "~anthropic/claude-haiku-latest", label: "Claude Haiku", provider: "Overpay · Anthropic", estCentsPerCall: 1 },
+  { id: "~anthropic/claude-sonnet-latest", label: "Claude Sonnet", provider: "Overpay · Anthropic", estCentsPerCall: 4 },
+  { id: "~deepseek/deepseek-flash-latest", label: "DeepSeek Flash", provider: "Overpay · DeepSeek", estCentsPerCall: 1 },
+  { id: "~x-ai/grok-latest", label: "Grok Latest", provider: "Overpay · xAI", estCentsPerCall: 2 },
+  { id: "mistralai/mistral-large-2512", label: "Mistral Large", provider: "Overpay · Mistral", estCentsPerCall: 2 },
 ];
 
 const EXTRA_LABELS: Record<
@@ -789,6 +796,13 @@ export default function ZPayWorkspace() {
           useWebSearch,
           useFileGenerator,
           spendAuthorizationId: args.spendAuthId,
+          byok:
+            settings.byokGeminiKey || settings.byokOpenRouterKey
+              ? {
+                  geminiKey: settings.byokGeminiKey || undefined,
+                  openrouterKey: settings.byokOpenRouterKey || undefined,
+                }
+              : undefined,
         }),
       });
       const rawText = await res.text();

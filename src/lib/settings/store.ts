@@ -25,6 +25,10 @@ export interface ZPaySettings {
   defaultNetwork: "testnet_sandbox" | "overpay_zec_load";
   autoAmazonMode: boolean;
 
+  // Optional Direct High-Limit BYOK Keys (kept strictly in local browser storage, never stored on server)
+  byokGeminiKey: string;
+  byokOpenRouterKey: string;
+
   // Private Browser & Layout Sizes
   searchEngine: SearchEnginePreference;
   browserDefaultView: "reader" | "iframe";
@@ -57,6 +61,9 @@ export const DEFAULT_SETTINGS: ZPaySettings = {
   spendSessionCapCents: 100,
   defaultNetwork: "testnet_sandbox",
   autoAmazonMode: false,
+
+  byokGeminiKey: "",
+  byokOpenRouterKey: "",
 
   searchEngine: "duckduckgo",
   browserDefaultView: "reader",
