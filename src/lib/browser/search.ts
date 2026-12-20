@@ -311,11 +311,38 @@ const PHOTO_RU_KZ_TO_EN: Array<[RegExp, string]> = [
   [/кофе|coffee/i, "latte coffee cup"],
 ];
 
-function extractPhotoKeywords(rawPrompt: string): { original: string; english: string } {
+const CYRILLIC_TO_LATIN: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z",
+  и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r",
+  с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+  ә: "a", ғ: "g", қ: "q", ң: "n", ө: "o", ұ: "u", ү: "u", һ: "h", і: "i",
+};
+
+function transliterateCyrillic(input: string): string {
+  return input
+    .split("")
+    .map((ch) => {
+      const lower = ch.toLowerCase();
+      if (lower in CYRILLIC_TO_LATIN) {
+        const mapped = CYRILLIC_TO_LATIN[lower];
+        return ch !== lower && mapped ? mapped[0].toUpperCase() + mapped.slice(1) : mapped;
+      }
+      return ch;
+    })
+    .join("");
+}
+
+function extractPhotoKeywords(rawPrompt: string): {
+  original: string;
+  english: string;
+  latin: string;
+  hasCyrillic: boolean;
+} {
   const cleaned = rawPrompt
     .replace(/https?:\/\/\S+/g, " ")
     .replace(
-      /\b(отправь|покажи|пришли|скинь|найди|выдай|пожалуйста|мне|просто|фотографи[юияй]|фото|фотк[уи]|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|сурет\w*|жібер\w*|көрсет\w*|send|show|find|give|me|some|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|of|a|an|the)\b/gi,
+      /(?:^|\s)(отправь|покажи|пришли|скинь|найди|выдай|пожалуйста|мне|просто|фотографи[юияй]|фото|фотк[уи]|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|сурет\w*|жібер\w*|көрсет\w*|send|show|find|give|me|some|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|of|a|an|the)(?=\s|$|[.,!?])/gi,
       " "
     )
     .replace(/[«»"'`?!.,;:()]/g, " ")
@@ -330,7 +357,74 @@ function extractPhotoKeywords(rawPrompt: string): { original: string; english: s
       break;
     }
   }
-  return { original: cleaned || rawPrompt.slice(0, 50), english: english || cleaned || "flowers" };
+  const original = cleaned || rawPrompt.slice(0, 50);
+  const hasCyrillic = /[а-яёәғқңөұүһі]/i.test(original);
+  const latin =
+    english !== cleaned
+      ? english
+      : hasCyrillic
+        ? transliterateCyrillic(original)
+        : original;
+  return {
+    original,
+    english: english || original || "flowers",
+    latin: latin || original || "flowers",
+    hasCyrillic,
+  };
+}
+
+async function searchWikipediaImages(
+  query: string,
+  lang: "ru" | "en" | "kk"
+): Promise<PrivateImageResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(
+      query
+    )}&gsrlimit=6&prop=pageimages|info&inprop=url&pithumbsize=900`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ZPayAI/1.0 (https://zpay-ai.vercel.app)" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            index?: number;
+            title?: string;
+            fullurl?: string;
+            thumbnail?: { source?: string };
+          }
+        >;
+      };
+    };
+    const pages = Object.values(data.query?.pages || {}).sort(
+      (a, b) => (a.index ?? 99) - (b.index ?? 99)
+    );
+    const items: PrivateImageResult[] = [];
+    for (const page of pages) {
+      const thumb = parseSafePublicHttpsUrl(page.thumbnail?.source || "")?.toString();
+      if (!thumb) continue;
+      if (/\.svg(\.png)?(\?|$)|flag_of_|coat_of_arms|map_of_|logo/i.test(thumb)) continue;
+      const pageUrl = parseSafePublicHttpsUrl(page.fullurl || thumb)?.toString() || thumb;
+      items.push({
+        title: String(page.title || query).slice(0, 80),
+        imageUrl: thumb,
+        fullUrl: pageUrl,
+        source: `wikipedia-${lang}`,
+      });
+      if (items.length >= 4) break;
+    }
+    return items;
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
 }
 
 async function searchOpenverseImages(query: string): Promise<PrivateImageResult[]> {
@@ -417,24 +511,46 @@ async function searchWikimediaImages(query: string): Promise<PrivateImageResult[
 
 /**
  * Finds 3-4 real HD CC-licensed photos privately (no tracking, no API key needed)
- * via Openverse + Wikimedia Commons so ZPayAI can display crisp photo galleries inline in chat!
+ * via Wikipedia PageImages (RU/EN/KK) + Openverse + Wikimedia Commons so ANY Russian,
+ * Kazakh, or English query ("МиГ-31", "тюльпаны", "Байконур", "Ferrari") displays crisp HD photos inline in chat!
  */
 export async function searchPrivateImages(rawPrompt: string): Promise<PrivateImageResult[]> {
-  const { original, english } = extractPhotoKeywords(rawPrompt);
-  const [ovRes, wmRes] = await Promise.all([
-    searchOpenverseImages(english),
-    searchWikimediaImages(original),
+  const { original, english, latin, hasCyrillic } = extractPhotoKeywords(rawPrompt);
+  const wikiLang: "ru" | "en" | "kk" = /[әғқңөұүһі]/i.test(original)
+    ? "kk"
+    : hasCyrillic
+      ? "ru"
+      : "en";
+
+  const [wikiRes, ovRes, wmRes] = await Promise.all([
+    searchWikipediaImages(original, wikiLang),
+    searchOpenverseImages(latin),
+    searchWikimediaImages(latin),
   ]);
+
+  const ordered =
+    hasCyrillic && english === original
+      ? [...wikiRes, ...wmRes, ...ovRes]
+      : [...ovRes, ...wikiRes, ...wmRes];
+
   const merged: PrivateImageResult[] = [];
   const seen = new Set<string>();
-  for (const item of [...ovRes, ...wmRes]) {
-    if (seen.has(item.fullUrl)) continue;
+  for (const item of ordered) {
+    if (seen.has(item.imageUrl) || seen.has(item.fullUrl)) continue;
+    seen.add(item.imageUrl);
     seen.add(item.fullUrl);
     merged.push(item);
     if (merged.length >= 4) break;
   }
-  if (merged.length === 0 && english !== original) {
-    return searchWikimediaImages(english);
+
+  if (merged.length === 0) {
+    const fallbackEn = await searchWikipediaImages(latin, "en");
+    for (const item of fallbackEn) {
+      if (seen.has(item.imageUrl)) continue;
+      seen.add(item.imageUrl);
+      merged.push(item);
+      if (merged.length >= 4) break;
+    }
   }
   return merged;
 }

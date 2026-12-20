@@ -4,7 +4,8 @@ import React from "react";
 
 function renderInline(text: string): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|https?:\/\/[^\s)]+)/g;
+  const pattern =
+    /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*[^*]+\*|https?:\/\/[^\s)]+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -29,6 +30,23 @@ function renderInline(text: string): React.ReactNode[] {
           {token.slice(1, -1)}
         </code>
       );
+    } else if (token.startsWith("[")) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+      if (linkMatch) {
+        tokens.push(
+          <a
+            key={key++}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium text-[var(--accent-gold)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+          >
+            {linkMatch[1]}
+          </a>
+        );
+      } else {
+        tokens.push(token);
+      }
     } else if (token.startsWith("*") && token.endsWith("*")) {
       tokens.push(
         <em key={key++} className="italic text-[var(--text-secondary)]">
@@ -95,6 +113,10 @@ export function MarkdownRenderer({ content }: { content: string }) {
             alt={imgMatch[1] || "Image"}
             loading="lazy"
             referrerPolicy="no-referrer"
+            onError={(e) => {
+              const fig = e.currentTarget.closest("figure");
+              if (fig) fig.style.display = "none";
+            }}
             className="max-h-[380px] w-full object-cover"
           />
           {imgMatch[1] && (

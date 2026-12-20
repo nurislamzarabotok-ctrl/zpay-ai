@@ -2059,6 +2059,10 @@ export default function ZPayWorkspace() {
                                         alt={img.title}
                                         loading="lazy"
                                         referrerPolicy="no-referrer"
+                                        onError={(e) => {
+                                          const card = e.currentTarget.closest("a");
+                                          if (card) card.style.display = "none";
+                                        }}
                                         className="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
                                       />
                                       <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
