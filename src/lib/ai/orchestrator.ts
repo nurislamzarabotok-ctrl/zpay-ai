@@ -66,8 +66,8 @@ export interface OrchestratorResult {
   elapsedMs: number;
 }
 
-// Hard wall-clock deadline (well inside Next.js 120s maxDuration, guarantees zero silent hangs)
-const TOTAL_DEADLINE_MS = 100_000;
+// Hard wall-clock deadline strictly under Vercel Hobby 60s serverless ceiling so connections NEVER drop with "Failed to fetch"
+const TOTAL_DEADLINE_MS = 52_000;
 
 const MODE_PROMPTS: Record<string, string> = {
   general:
@@ -504,7 +504,15 @@ export async function orchestratePrivateChat(
     )
     .join("\n\n");
 
-  const heavyTask = isHeavyBuildPrompt(lastUserPrompt);
+  const hasPriorArtifact = input.messages.some(
+    (m) => m.role === "assistant" && /:::file|<!doctype html|<canvas/i.test(m.content)
+  );
+  const isFollowUpUpgrade =
+    hasPriorArtifact &&
+    /\b(improve|upgrade|add|fix|update|change|enhance|sound|menu|texture|model|map)\b|(улучш|доработ|добав|исправ|измени|обнов|передел|звук|меню|текстур|модель|карт|управлен)/i.test(
+      lastUserPrompt
+    );
+  const heavyTask = isHeavyBuildPrompt(lastUserPrompt) || isFollowUpUpgrade;
   const hasAttachment = input.attachments.length > 0;
 
   if (input.useAmazonSearch) {
@@ -723,57 +731,88 @@ export async function orchestratePrivateChat(
       );
     }
   } else if (hasOverpay) {
-    // Primary Hackathon Path: Overpay Metered AI first!
-    // If Gemini/OpenRouter turbo keys are configured, keep Overpay attempts snappy (max 3 tries)
-    // so transient Overpay gateway outages fail over instantaneously to 65K Turbo!
-    const rawQueue = buildAttemptQueue({
-      requestedModel: input.requestedModel,
-      heavyTask,
-    });
-    const attemptQueue = hasGemini || hasOpenRouter ? rawQueue.slice(0, 3) : rawQueue;
-    try {
-      mainRes = await runResilientInference({
-        attemptQueue,
-        requestedModel: input.requestedModel,
-        maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
-        spendAuthorizationId: input.spendAuthorizationId,
-        sessionId: input.invoiceId,
-        deadlineMs: hasGemini || hasOpenRouter ? Math.min(deadlineMs, Date.now() + 55_000) : deadlineMs,
-        perAttemptCapMs: heavyTask ? 45_000 : 32_000,
-        systemPrompt,
-        messages: enrichedMessages,
-      });
-    } catch (overpayErr) {
-      let failoverRes: OverpayOrderResult | null = null;
-      if (hasGemini && deadlineMs - Date.now() >= 15_000) {
-        try {
-          failoverRes = await executeGeminiDirect({
-            modelId: "direct:gemini-3.5-flash-lite",
-            systemPrompt,
-            messages: enrichedMessages,
-            reasoningLevel: input.reasoningLevel,
-            maxOutputTokens: heavyTask ? 65536 : 16384,
-            byok: input.byok,
-            timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
-          });
-        } catch {
-          failoverRes = null;
-        }
-      }
-      if (!failoverRes && hasOpenRouter && deadlineMs - Date.now() >= 15_000) {
-        failoverRes = await executeOpenRouterDirect({
-          modelId: "or:openrouter/free",
+    // Smart Auto Routing inside Vercel 60s budget:
+    // - If user has 65K Direct Gemini configured AND asks for a heavy 3D game / multi-file build / upgrade,
+    //   use Gemini 3.5 (65K, ~8-14s!) directly so follow-up code upgrades NEVER hit the 60s serverless timeout.
+    // - Otherwise, run Overpay Metered AI first (22s cap when turbo failover exists, 48s cap when Overpay-only).
+    if (input.requestedModel === "auto" && heavyTask && hasGemini) {
+      try {
+        mainRes = await executeGeminiDirect({
+          modelId: "direct:gemini-3.5-flash-lite",
           systemPrompt,
           messages: enrichedMessages,
-          maxOutputTokens: 16384,
+          reasoningLevel: input.reasoningLevel,
+          maxOutputTokens: 65536,
           byok: input.byok,
-          timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
+          timeoutMs: Math.min(44_000, deadlineMs - Date.now() - 1_500),
+        });
+      } catch {
+        const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
+        mainRes = await runResilientInference({
+          attemptQueue: fallbackQueue,
+          requestedModel: "auto",
+          spendAuthorizationId: input.spendAuthorizationId,
+          sessionId: input.invoiceId,
+          deadlineMs,
+          perAttemptCapMs: Math.min(28_000, deadlineMs - Date.now() - 1_500),
+          systemPrompt,
+          messages: enrichedMessages,
         });
       }
-      if (failoverRes) {
-        mainRes = failoverRes;
-      } else {
-        throw overpayErr;
+    } else {
+      const rawQueue = buildAttemptQueue({
+        requestedModel: input.requestedModel,
+        heavyTask,
+      });
+      const hasTurboBackup = hasGemini || hasOpenRouter;
+      const attemptQueue = hasTurboBackup ? rawQueue.slice(0, 2) : rawQueue.slice(0, 5);
+      const overpayDeadline = hasTurboBackup
+        ? Math.min(deadlineMs, Date.now() + 24_000)
+        : deadlineMs;
+      try {
+        mainRes = await runResilientInference({
+          attemptQueue,
+          requestedModel: input.requestedModel,
+          maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+          spendAuthorizationId: input.spendAuthorizationId,
+          sessionId: input.invoiceId,
+          deadlineMs: overpayDeadline,
+          perAttemptCapMs: hasTurboBackup ? 20_000 : 42_000,
+          systemPrompt,
+          messages: enrichedMessages,
+        });
+      } catch (overpayErr) {
+        let failoverRes: OverpayOrderResult | null = null;
+        if (hasGemini && deadlineMs - Date.now() >= 12_000) {
+          try {
+            failoverRes = await executeGeminiDirect({
+              modelId: "direct:gemini-3.5-flash-lite",
+              systemPrompt,
+              messages: enrichedMessages,
+              reasoningLevel: input.reasoningLevel,
+              maxOutputTokens: heavyTask ? 65536 : 16384,
+              byok: input.byok,
+              timeoutMs: Math.min(34_000, deadlineMs - Date.now() - 1_500),
+            });
+          } catch {
+            failoverRes = null;
+          }
+        }
+        if (!failoverRes && hasOpenRouter && deadlineMs - Date.now() >= 12_000) {
+          failoverRes = await executeOpenRouterDirect({
+            modelId: "or:openrouter/free",
+            systemPrompt,
+            messages: enrichedMessages,
+            maxOutputTokens: 16384,
+            byok: input.byok,
+            timeoutMs: Math.min(30_000, deadlineMs - Date.now() - 1_500),
+          });
+        }
+        if (failoverRes) {
+          mainRes = failoverRes;
+        } else {
+          throw overpayErr;
+        }
       }
     }
   } else if (hasGemini) {

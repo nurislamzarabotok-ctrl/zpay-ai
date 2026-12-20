@@ -891,14 +891,20 @@ export default function ZPayWorkspace() {
     } catch (e) {
       setMessages(args.priorMessages);
       setChatInput(args.text);
+      const isNetworkDrop =
+        e instanceof TypeError && /failed to fetch|networkerror/i.test(e.message);
       const msg =
         e instanceof Error && e.name === "AbortError"
           ? locale === "ru"
-            ? "Превышено время ожидания (95с). Кредиты Overpay возвращаются автоматически — попробуйте снова."
-            : "Request timed out after 95s. Unused Overpay credits are refunded automatically — please retry."
-          : e instanceof Error
-            ? e.message
-            : "Network error sending message.";
+            ? "Превышено время ожидания. Кредиты Overpay возвращаются автоматически — попробуйте снова."
+            : "Request timed out. Unused Overpay credits are refunded automatically — please retry."
+          : isNetworkDrop
+            ? locale === "ru"
+              ? "Соединение с сервером прервалось (таймаут шлюза). Нажмите Отправить ещё раз или выберите Gemini 3.5 Flash Lite."
+              : "Server connection timed out. Please retry or select Gemini 3.5 Flash Lite for instant 65K builds."
+            : e instanceof Error
+              ? e.message
+              : "Network error sending message.";
       setErrorBanner(msg);
     } finally {
       window.clearTimeout(timeoutId);
