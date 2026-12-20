@@ -72,33 +72,46 @@ async function callSingleGeminiModel(args: {
   }));
 
   const generationConfig: Record<string, unknown> = {
-    maxOutputTokens: args.maxOutputTokens,
+    maxOutputTokens: Math.min(16384, args.maxOutputTokens),
     temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
   };
+  // Bound internal thinking so Gemini 3.5 NEVER spends 50s silently thinking on follow-up code edits!
+  const thinkingBudget =
+    args.reasoningLevel === "low" ? 0 : args.reasoningLevel === "high" ? 1536 : 512;
+  generationConfig.thinkingConfig = { thinkingBudget };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(8_000, args.timeoutMs));
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.modelName)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": args.apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: args.systemPrompt }] },
-          contents,
-          generationConfig,
-        }),
-        signal: controller.signal,
-        cache: "no-store",
-      }
-    );
+    const postOnce = async (cfg: Record<string, unknown>) =>
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.modelName)}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": args.apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: args.systemPrompt }] },
+            contents,
+            generationConfig: cfg,
+          }),
+          signal: controller.signal,
+          cache: "no-store",
+        }
+      );
 
-    const text = await res.text();
+    let res = await postOnce(generationConfig);
+    let text = await res.text();
+    // If a specific Gemini model rejects thinkingConfig, retry immediately without it!
+    if (res.status === 400 && /thinking/i.test(text)) {
+      const { thinkingConfig: _drop, ...plainCfg } = generationConfig;
+      void _drop;
+      res = await postOnce(plainCfg);
+      text = await res.text();
+    }
     let parsed: Record<string, unknown> = {};
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
@@ -205,7 +218,7 @@ export async function executeGeminiDirect(args: {
   }
 
   const requested = args.modelId.replace(/^direct:/, "").trim() || "gemini-3.5-flash-lite";
-  const maxOutputTokens = Math.min(65536, Math.max(2048, args.maxOutputTokens ?? 32768));
+  const maxOutputTokens = Math.min(16384, Math.max(2048, args.maxOutputTokens ?? 16384));
   const candidates = [
     requested,
     "gemini-3.5-flash-lite",

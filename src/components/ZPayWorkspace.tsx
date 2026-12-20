@@ -777,7 +777,7 @@ export default function ZPayWorkspace() {
     setErrorBanner(null);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 95_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 62_000);
     try {
       const res = await fetch("/api/chat", {
         method: "POST",

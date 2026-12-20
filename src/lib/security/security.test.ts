@@ -57,7 +57,7 @@ describe("System Security Guards", () => {
     expect(() => sanitizeConversation([])).toThrow();
     expect(() => sanitizeConversation([{ role: "assistant", content: "only assistant" }])).toThrow();
     expect(() =>
-      sanitizeConversation([{ role: "user", content: "x".repeat(9000) }])
+      sanitizeConversation([{ role: "user", content: "x".repeat(11000) }])
     ).toThrow(/maximum length/);
   });
 

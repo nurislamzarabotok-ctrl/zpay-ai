@@ -7,9 +7,9 @@ export interface ChatTurnMessage {
 }
 
 export const MAX_CHAT_TURNS = 16;
-export const MAX_MESSAGE_CHARS = 8000;
-export const MAX_ASSISTANT_HISTORY_CHARS = 4000;
-export const MAX_TOTAL_CONVERSATION_CHARS = 36000;
+export const MAX_MESSAGE_CHARS = 10000;
+export const MAX_ASSISTANT_HISTORY_CHARS = 16000;
+export const MAX_TOTAL_CONVERSATION_CHARS = 60000;
 
 /**
  * Standard zero-cache headers for all private API responses so CDNs, proxies,

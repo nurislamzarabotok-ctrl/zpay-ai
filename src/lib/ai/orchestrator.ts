@@ -66,8 +66,8 @@ export interface OrchestratorResult {
   elapsedMs: number;
 }
 
-// Hard wall-clock deadline strictly under Vercel Hobby 60s serverless ceiling so connections NEVER drop with "Failed to fetch"
-const TOTAL_DEADLINE_MS = 52_000;
+// Hard wall-clock deadline strictly under Vercel Hobby 60s serverless ceiling so connections NEVER drop or hang 90s!
+const TOTAL_DEADLINE_MS = 48_000;
 
 const MODE_PROMPTS: Record<string, string> = {
   general:
@@ -94,7 +94,7 @@ FORMAT PROTOCOL:
 <complete runnable content>
 :::endfile
 - Write a 2-sentence summary ONCE before :::file (nothing after :::endfile).
-- HTML / 2D & 3D GAMES: 100% self-contained single-file HTML5 Canvas/WebGL (ZERO external CDN scripts or images!), compact (~120–170 lines so it ALWAYS finishes completely with </script></body></html>:::endfile in one pass). Use pure ASCII JS identifiers, declare all let state variables BEFORE init/reset, use document.getElementById('...'), consistent map wall chars, keyboard controls + HUD + Restart button.
+- HTML / 2D & 3D GAMES: 100% self-contained single-file HTML5 Canvas/WebGL (ZERO external CDN scripts or images!), compact (~130–220 lines so it ALWAYS finishes completely with </script></body></html>:::endfile in one pass). Use pure ASCII JS identifiers, declare all let state variables BEFORE init/reset, use document.getElementById('...'), consistent map wall chars, spawn 3D players in an open corridor facing down the hallway (never nose-first into a wall!), keyboard controls + HUD + Restart button.
 - WORD (.doc/.docx): write clean Markdown (headings, bullets, tables) inside :::file path="docs/name.doc" — never raw HTML/XML boilerplate.`;
 
 export function isHeavyBuildPrompt(prompt: string): boolean {
@@ -559,9 +559,9 @@ export async function orchestratePrivateChat(
   let extraCostCents = 0;
   let effectivePrompt = lastUserPrompt;
 
-  // 1. High Reasoning Prompt Optimizer: ONLY expand short/rough prompts (< 110 chars)!
-  // Already-detailed prompts skip rewriting so we save 10s AND keep full token headroom for code!
-  if (input.reasoningLevel === "high" && lastUserPrompt.length < 110) {
+  // 1. High Reasoning Prompt Optimizer: ONLY expand short/rough prompts (< 110 chars) when NOT using Direct Gemini 3.5
+  // (Gemini 3.5 already has native fast reasoning — skipping an extra Overpay call saves 10-20s on follow-ups!)
+  if (input.reasoningLevel === "high" && lastUserPrompt.length < 110 && !hasGemini && !hasPriorArtifact) {
     try {
       const refRes = await runResilientInference({
         attemptQueue: ["~anthropic/claude-haiku-latest", "~openai/gpt-luna-latest"],
@@ -742,22 +742,27 @@ export async function orchestratePrivateChat(
           systemPrompt,
           messages: enrichedMessages,
           reasoningLevel: input.reasoningLevel,
-          maxOutputTokens: 65536,
+          maxOutputTokens: 16384,
           byok: input.byok,
-          timeoutMs: Math.min(44_000, deadlineMs - Date.now() - 1_500),
+          timeoutMs: Math.min(34_000, deadlineMs - Date.now() - 1_500),
         });
-      } catch {
-        const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
-        mainRes = await runResilientInference({
-          attemptQueue: fallbackQueue,
-          requestedModel: "auto",
-          spendAuthorizationId: input.spendAuthorizationId,
-          sessionId: input.invoiceId,
-          deadlineMs,
-          perAttemptCapMs: Math.min(28_000, deadlineMs - Date.now() - 1_500),
-          systemPrompt,
-          messages: enrichedMessages,
-        });
+      } catch (gemErr) {
+        const left = deadlineMs - Date.now();
+        if (left >= 15_000) {
+          const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
+          mainRes = await runResilientInference({
+            attemptQueue: fallbackQueue,
+            requestedModel: "auto",
+            spendAuthorizationId: input.spendAuthorizationId,
+            sessionId: input.invoiceId,
+            deadlineMs,
+            perAttemptCapMs: Math.min(20_000, left - 1_500),
+            systemPrompt,
+            messages: enrichedMessages,
+          });
+        } else {
+          throw gemErr;
+        }
       }
     } else {
       const rawQueue = buildAttemptQueue({
@@ -894,29 +899,41 @@ export async function orchestratePrivateChat(
     }
   }
 
-  // 6. Automatic 0ms JS Syntax Check + Auto-Repair for Generated HTML Apps/Games!
+  // 6. Automatic 0ms JS Syntax Check + Fast Auto-Repair for Generated HTML Apps/Games!
   const firstHtmlIdx = artifacts.findIndex((a) => a.language === "html" && !a.truncated);
-  if (firstHtmlIdx >= 0 && deadlineMs - Date.now() >= 18_000) {
+  if (firstHtmlIdx >= 0 && deadlineMs - Date.now() >= 14_000) {
     const htmlArt = artifacts[firstHtmlIdx];
     const syntaxErr = findHtmlJsSyntaxError(htmlArt.content);
     if (syntaxErr) {
       try {
-        const repairRes = await runResilientInference({
-          attemptQueue: ["~openai/gpt-luna-latest", "meta-llama/llama-3.3-70b-instruct"],
-          requestedModel: "auto",
-          maxTokensOverride: 4096,
-          spendAuthorizationId: input.spendAuthorizationId,
-          sessionId: input.invoiceId,
-          deadlineMs,
-          perAttemptCapMs: Math.min(30_000, deadlineMs - Date.now() - 2_000),
-          systemPrompt: `Fix the JavaScript syntax error in the provided single-file HTML5 app. Return ONLY the fixed complete HTML inside :::file path="${htmlArt.path}" ... :::endfile. Use pure ASCII JS identifiers and zero external scripts.`,
-          messages: [
-            {
-              role: "user",
-              content: `SyntaxError detected: ${syntaxErr}\n\nFix this complete HTML file:\n${htmlArt.content}`,
-            },
-          ],
-        });
+        const repairPromptSys = `Fix the JavaScript syntax error in the provided single-file HTML5 app. Return ONLY the fixed complete HTML inside :::file path="${htmlArt.path}" ... :::endfile. Use pure ASCII JS identifiers and zero external scripts.`;
+        const repairMsgs: ChatTurnMessage[] = [
+          {
+            role: "user",
+            content: `SyntaxError detected: ${syntaxErr}\n\nFix this complete HTML file:\n${htmlArt.content}`,
+          },
+        ];
+        const repairRes = hasGemini
+          ? await executeGeminiDirect({
+              modelId: "direct:gemini-3.5-flash-lite",
+              systemPrompt: repairPromptSys,
+              messages: repairMsgs,
+              reasoningLevel: "low",
+              maxOutputTokens: 16384,
+              byok: input.byok,
+              timeoutMs: Math.min(18_000, deadlineMs - Date.now() - 1_500),
+            })
+          : await runResilientInference({
+              attemptQueue: ["~openai/gpt-luna-latest", "meta-llama/llama-3.3-70b-instruct"],
+              requestedModel: "auto",
+              maxTokensOverride: 4096,
+              spendAuthorizationId: input.spendAuthorizationId,
+              sessionId: input.invoiceId,
+              deadlineMs,
+              perAttemptCapMs: Math.min(22_000, deadlineMs - Date.now() - 1_500),
+              systemPrompt: repairPromptSys,
+              messages: repairMsgs,
+            });
         const repairedFiles = extractArtifactsFromMarkdown(repairRes.output);
         const fixedHtml = repairedFiles.find((f) => f.language === "html");
         if (fixedHtml && !findHtmlJsSyntaxError(fixedHtml.content)) {
