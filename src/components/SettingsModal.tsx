@@ -1000,27 +1000,35 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Optional Direct High-Limit API Keys (BYOK — Local Browser Only) */}
-                <div className="rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]/40 p-4">
-                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                    {locale === "ru"
-                      ? "Прямые высоколимитные API (BYOK · 65K токенов)"
-                      : locale === "kz"
-                        ? "Тікелей жоғары лимитті API (BYOK · 65K токен)"
-                        : "Direct High-Limit APIs (BYOK · 65K Tokens)"}
-                  </div>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
-                    {locale === "ru"
-                      ? "Опционально: ключи хранятся только в вашем браузере (не на сервере). Открывают Gemini 2.5 (65K токенов) и 100+ моделей OpenRouter, а также страхуют Auto-режим."
-                      : locale === "kz"
-                        ? "Қосымша: кілттер тек браузеріңізде сақталады (серверде емес). Gemini 2.5 (65K) және OpenRouter 100+ модельдерін ашады."
-                        : "Optional: keys stay strictly in your browser (never stored on server). Unlocks Gemini 2.5 (65K output) & 100+ OpenRouter models plus instant Auto failover."}
-                  </p>
-                  <div className="mt-3 space-y-2.5">
+                {/* Built-in multi-engine status + collapsible optional BYOK */}
+                <details className="group rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]/40 p-4">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--text-primary)]">
+                    <div>
+                      <div className="font-semibold">
+                        {locale === "ru"
+                          ? "Встроенные движки активны (Overpay · Gemini 3.5 · OpenRouter)"
+                          : locale === "kz"
+                            ? "Кіріктірілген қозғалтқыштар белсенді (Overpay · Gemini 3.5 · OpenRouter)"
+                            : "Built-in engines active (Overpay · Gemini 3.5 · OpenRouter)"}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                        {locale === "ru"
+                          ? "Работает сразу из коробки. Нажмите, если хотите подключить свои API-ключи (BYOK)."
+                          : locale === "kz"
+                            ? "Бірден жұмыс істейді. Жеке API-кілттерді (BYOK) қосу үшін басыңыз."
+                            : "Ready out of the box. Expand only if you want to override with your own keys (BYOK)."}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                      BYOK
+                    </span>
+                  </summary>
+
+                  <div className="mt-3.5 space-y-2.5 border-t border-[var(--border-main)] pt-3">
                     <div>
                       <div className="mb-1 flex items-center justify-between text-[11.5px]">
                         <span className="font-medium text-[var(--text-primary)]">
-                          Google Gemini API Key (65K · Free tier)
+                          Google Gemini API Key (Gemini 3.5 Flash · 65K)
                         </span>
                         <a
                           href="https://aistudio.google.com/apikey"
@@ -1044,7 +1052,7 @@ export function SettingsModal({
                     <div>
                       <div className="mb-1 flex items-center justify-between text-[11.5px]">
                         <span className="font-medium text-[var(--text-primary)]">
-                          OpenRouter API Key (Qwen3 Coder / DeepSeek / 100+ models)
+                          OpenRouter API Key (GLM 5.3 / Nemotron 3.5 · 1M Ctx)
                         </span>
                         <a
                           href="https://openrouter.ai/keys"
@@ -1065,7 +1073,7 @@ export function SettingsModal({
                       />
                     </div>
                   </div>
-                </div>
+                </details>
               </>
             )}
 

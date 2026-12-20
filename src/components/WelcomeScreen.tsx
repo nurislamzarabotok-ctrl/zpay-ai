@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronUp, Moon, Sun } from "lucide-react";
 import { Locale, TRANSLATIONS } from "@/lib/i18n/translations";
 
@@ -10,6 +10,18 @@ interface WelcomeScreenProps {
   onChangeLocale: (loc: Locale) => void;
   onToggleTheme: (next: "light" | "dark") => void;
   onDismiss: () => void;
+}
+
+interface DissolveParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  decay: number;
+  color: string;
+  swirl: number;
 }
 
 const LOCALES: Locale[] = ["en", "ru", "kz"];
@@ -26,13 +38,122 @@ export function WelcomeScreen({
   const [closing, setClosing] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const triggerDismiss = () => {
     if (closing) return;
     setClosing(true);
-    setTimeout(() => {
-      onDismiss();
-    }, 300);
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    if (reducedMotion || !canvasRef.current) {
+      window.setTimeout(() => onDismiss(), 260);
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      window.setTimeout(() => onDismiss(), 260);
+      return;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const rect = contentRef.current?.getBoundingClientRect() || {
+      left: w * 0.25,
+      top: h * 0.2,
+      width: w * 0.5,
+      height: h * 0.55,
+    };
+
+    const accent =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--accent-gold")
+        .trim() || "#C9972B";
+    const fg = theme === "dark" ? "#F5F4F0" : "#18181B";
+    const soft = theme === "dark" ? "#F2D27A" : "#D4A64A";
+    const palette = [accent, accent, soft, fg];
+
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const particles: DissolveParticle[] = [];
+
+    // Sample crisp particles across the welcome card + radial halo around emblem
+    for (let i = 0; i < 230; i++) {
+      const fromCard = i < 185;
+      const px = fromCard
+        ? rect.left + Math.random() * rect.width
+        : cx + (Math.random() - 0.5) * w * 0.72;
+      const py = fromCard
+        ? rect.top + Math.random() * rect.height
+        : cy + (Math.random() - 0.5) * h * 0.65;
+
+      const dx = px - cx;
+      const dy = py - cy;
+      const dist = Math.max(24, Math.hypot(dx, dy));
+      const speed = 1.6 + Math.random() * 4.8;
+
+      particles.push({
+        x: px,
+        y: py,
+        vx: (dx / dist) * speed + (Math.random() - 0.5) * 1.4,
+        vy: (dy / dist) * speed - (1.8 + Math.random() * 2.8),
+        r: 1.2 + Math.random() * 2.3,
+        alpha: 0.75 + Math.random() * 0.25,
+        decay: 0.015 + Math.random() * 0.014,
+        color: palette[i % palette.length],
+        swirl: (Math.random() - 0.5) * 0.06,
+      });
+    }
+
+    const startTime = performance.now();
+    const durationMs = 740;
+
+    const frame = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      ctx.clearRect(0, 0, w, h);
+
+      for (const p of particles) {
+        p.vx += p.swirl;
+        p.vx *= 0.985;
+        p.vy = p.vy * 0.985 - 0.035;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.alpha = Math.max(0, p.alpha - p.decay * (1 + progress * 0.6));
+        if (p.alpha <= 0.01) continue;
+
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * (1 - progress * 0.35), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      if (progress < 1) {
+        rafRef.current = requestAnimationFrame(frame);
+      } else {
+        onDismiss();
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(frame);
   };
 
   const handleTouchStart = (e: React.TouchEvent | React.MouseEvent) => {
@@ -88,19 +209,30 @@ export function WelcomeScreen({
       onTouchEnd={handlePointerEnd}
       onMouseDown={handleTouchStart}
       onMouseUp={handlePointerEnd}
-      style={{
-        transform: closing
-          ? "translateY(-100%)"
-          : dragOffsetY < 0
-            ? `translateY(${dragOffsetY}px)`
-            : "translateY(0)",
-      }}
-      className={`theme-surface fixed inset-0 z-50 flex flex-col justify-between bg-[var(--bg-app)] px-5 py-6 text-[var(--text-primary)] transition-all duration-300 ease-out select-none sm:px-8 sm:py-8 ${
-        closing ? "opacity-0" : "opacity-100"
+      className={`fixed inset-0 z-50 flex flex-col justify-between px-5 py-6 text-[var(--text-primary)] select-none sm:px-8 sm:py-8 ${
+        closing ? "pointer-events-none" : ""
       }`}
     >
+      {/* Smooth backdrop veil that dissolves into the workspace */}
+      <div
+        className={`theme-surface pointer-events-none absolute inset-0 bg-[var(--bg-app)] transition-opacity duration-500 ease-out ${
+          closing ? "opacity-0" : "opacity-100"
+        }`}
+      />
+
+      {/* Crisp DPR particle dissolve canvas */}
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-30 h-full w-full"
+      />
+
       {/* Top Controls: Animated Language + Animated Theme + Skip */}
-      <div className="mx-auto flex w-full max-w-[780px] items-center justify-between gap-2">
+      <div
+        className={`relative z-10 mx-auto flex w-full max-w-[780px] items-center justify-between gap-2 transition-all duration-300 ease-out ${
+          closing ? "-translate-y-3 opacity-0" : "translate-y-0 opacity-100"
+        }`}
+      >
         <div className="flex items-center gap-2">
           {/* Animated Language Pill */}
           <div className="relative grid w-[126px] grid-cols-3 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px] font-semibold">
@@ -123,7 +255,7 @@ export function WelcomeScreen({
             ))}
           </div>
 
-          {/* Animated Theme Pill (Zillions-style sun/moon) */}
+          {/* Animated Theme Pill */}
           <div className="relative grid w-[64px] grid-cols-2 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5">
             <span
               style={{ transform: theme === "dark" ? "translateX(100%)" : "translateX(0%)" }}
@@ -154,10 +286,20 @@ export function WelcomeScreen({
         </button>
       </div>
 
-      {/* Center Minimalist Brand Content */}
+      {/* Center Minimalist Brand Content — dissolves cleanly into particles */}
       <div
+        ref={contentRef}
         key={`${locale}-${slideIdx}`}
-        className="animate-lang-swap mx-auto flex w-full max-w-[540px] flex-col items-center text-center"
+        style={{
+          transform: closing
+            ? "scale(1.04) translateY(-10px)"
+            : dragOffsetY < 0
+              ? `translateY(${dragOffsetY}px)`
+              : "scale(1) translateY(0)",
+        }}
+        className={`animate-lang-swap relative z-10 mx-auto flex w-full max-w-[540px] flex-col items-center text-center transition-all duration-350 ease-out ${
+          closing ? "opacity-0" : "opacity-100"
+        }`}
       >
         <div className="mb-6 flex h-24 w-24 items-center justify-center overflow-hidden rounded-[26px] border border-[var(--border-main)] bg-white shadow-sm sm:h-28 sm:w-28">
           <img
@@ -220,7 +362,9 @@ export function WelcomeScreen({
       {/* Bottom Swipe Cue */}
       <button
         onClick={triggerDismiss}
-        className="mx-auto flex flex-col items-center gap-1 text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+        className={`relative z-10 mx-auto flex flex-col items-center gap-1 text-[12px] text-[var(--text-muted)] transition-all duration-300 hover:text-[var(--text-primary)] ${
+          closing ? "translate-y-2 opacity-0" : "translate-y-0 opacity-100"
+        }`}
       >
         <ChevronUp className="h-4 w-4 animate-bounce text-[var(--accent-gold)]" />
         <span>{t.swipeHint}</span>
