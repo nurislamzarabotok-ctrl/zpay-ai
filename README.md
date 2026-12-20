@@ -99,8 +99,8 @@ Under the Law of the Republic of Kazakhstan "On Digital Assets," the Kazakhstani
 
 ### Installation Steps
 ```bash
-git clone <REPO_URL>
-cd zcash-build-weekend
+git clone https://github.com/nurislamzarabotok-ctrl/zpay-ai.git
+cd zpay-ai
 npm install
 ```
 
@@ -185,7 +185,7 @@ npm run typecheck
 
 ## 9. Submitted Version & Demo
 
-- **Repository URL:** *(add public GitHub repository URL before final push)*
+- **Repository URL:** https://github.com/nurislamzarabotok-ctrl/zpay-ai
 - **Submitted version:** Exact 40-character commit hash (`git rev-parse HEAD`) submitted via `https://buildz.cash/submit`.
 - **Demo Video:** *(add `https://t.me/zcashkz/...` link once posted in `https://t.me/zcashkz/595`)*
 - **Live Application URL:** https://zpay-ai.vercel.app
