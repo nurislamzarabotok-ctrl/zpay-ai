@@ -49,19 +49,10 @@ export const OVERPAY_MODELS: readonly OverpayModelSpec[] = [
     maxTokens: 65536,
     authCents: 0,
   },
-  // OpenRouter Multi-Model Gateway (Free & Paid)
+  // OpenRouter Multi-Model Gateway (Verified Live Free High-Context Models)
   {
-    id: "or:qwen/qwen3-coder:free",
-    label: "Qwen3 Coder (32K · OpenRouter Free)",
-    provider: "OpenRouter",
-    engine: "openrouter",
-    estCentsPerCall: 0,
-    maxTokens: 32768,
-    authCents: 0,
-  },
-  {
-    id: "or:deepseek/deepseek-r1-0528:free",
-    label: "DeepSeek R1 (OpenRouter Free)",
+    id: "or:openrouter/free",
+    label: "OpenRouter Auto (Free Smart Router)",
     provider: "OpenRouter",
     engine: "openrouter",
     estCentsPerCall: 0,
@@ -69,8 +60,17 @@ export const OVERPAY_MODELS: readonly OverpayModelSpec[] = [
     authCents: 0,
   },
   {
-    id: "or:openrouter/free",
-    label: "OpenRouter Auto (100+ Models)",
+    id: "or:z-ai/glm-5.3:free",
+    label: "GLM 5.3 (1M Ctx · OpenRouter Free)",
+    provider: "OpenRouter",
+    engine: "openrouter",
+    estCentsPerCall: 0,
+    maxTokens: 16384,
+    authCents: 0,
+  },
+  {
+    id: "or:nvidia/nemotron-3.5-lightning:free",
+    label: "Nemotron 3.5 Lightning (1M · Free)",
     provider: "OpenRouter",
     engine: "openrouter",
     estCentsPerCall: 0,

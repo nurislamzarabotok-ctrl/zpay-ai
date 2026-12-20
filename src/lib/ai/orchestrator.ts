@@ -756,7 +756,7 @@ export async function orchestratePrivateChat(
         });
       } else if (hasOpenRouter && deadlineMs - Date.now() >= 15_000) {
         mainRes = await executeOpenRouterDirect({
-          modelId: heavyTask ? "or:qwen/qwen3-coder:free" : "or:openrouter/free",
+          modelId: "or:openrouter/free",
           systemPrompt,
           messages: enrichedMessages,
           maxOutputTokens: 16384,

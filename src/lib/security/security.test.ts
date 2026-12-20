@@ -34,7 +34,8 @@ describe("System Security Guards", () => {
     expect(isAllowedModel("~anthropic/claude-haiku-latest")).toBe(true);
     expect(isAllowedModel("~openai/gpt-mini-latest")).toBe(true);
     expect(isAllowedModel("direct:gemini-2.5-flash")).toBe(true);
-    expect(isAllowedModel("or:qwen/qwen3-coder:free")).toBe(true);
+    expect(isAllowedModel("or:openrouter/free")).toBe(true);
+    expect(isAllowedModel("or:z-ai/glm-5.3:free")).toBe(true);
     expect(isAllowedModel("~x-ai/grok-latest")).toBe(true);
     expect(isAllowedModel("malicious/unlisted-model")).toBe(false);
     expect(isAllowedModel("")).toBe(false);
