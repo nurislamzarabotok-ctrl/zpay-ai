@@ -7,7 +7,8 @@
 > **License:** MIT ([LICENSE](./LICENSE))  
 > **Built for:** Zcash Build Weekend 2026 (December 19–20, 2026)  
 > **Live Demo URL:** https://zpay-ai.vercel.app  
-> **Demo Video (≤ 3 min):** *(link from `https://t.me/zcashkz/595` added before submission)*
+> **Demo Video (2:50, 13.6 MB):** https://t.me/zcashkz/595/1874  
+> **Automated Tests:** `25/25` passing (`ZIP-321` + Security Hardening) · Fully Responsive (Desktop, Tablet & Mobile)
 
 ---
 
