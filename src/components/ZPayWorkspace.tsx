@@ -1748,11 +1748,11 @@ export default function ZPayWorkspace() {
                 {sessionUnlocked && (
                   <>
                     <span
-                      className={`items-center gap-1.5 rounded-full border border-[var(--accent-green-border)] bg-[var(--accent-green-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-green)] ${
-                        browserOpen ? "hidden 2xl:inline-flex" : "hidden xl:inline-flex"
+                      className={`items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--accent-green-border)] bg-[var(--accent-green-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-green)] ${
+                        browserOpen ? "hidden" : "hidden xl:inline-flex"
                       }`}
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-green)]" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-green)]" />
                       {activeSpendSession
                         ? `${formatUsd(activeSpendSession.cap_cents ?? settings.spendSessionCapCents)} ${ex.capSuffix}`
                         : t.chat.sessionActive}
@@ -1760,10 +1760,12 @@ export default function ZPayWorkspace() {
                     <button
                       onClick={() => void handlePanicWipe()}
                       title={t.chat.wipeBtn}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] transition hover:border-red-400/50 hover:text-red-500 2xl:w-auto 2xl:gap-1 2xl:px-2.5"
+                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] transition hover:border-red-400/50 hover:text-red-500 ${
+                        browserOpen ? "" : "2xl:w-auto 2xl:gap-1 2xl:px-2.5"
+                      }`}
                     >
                       <Trash2 className="h-3 w-3" />
-                      <span className="hidden 2xl:inline">{t.chat.wipeBtn}</span>
+                      {!browserOpen && <span className="hidden 2xl:inline">{t.chat.wipeBtn}</span>}
                     </button>
                   </>
                 )}
@@ -1842,17 +1844,25 @@ export default function ZPayWorkspace() {
           </div>
         </header>
 
-        {/* Main Content Switch (Internal scroll container so sidebars stay 100% static!) */}
-        <main key={locale} className="animate-lang-swap flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {errorBanner && (
-            <div className="mx-auto mt-3 flex w-full max-w-[780px] items-start gap-3 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-[13px] text-red-500">
+        {/* Always-Visible Pinned Error Banner (never hidden above chat scroll!) */}
+        {errorBanner && (
+          <div className="shrink-0 border-b border-red-400/30 bg-red-500/10 px-4 py-2.5 backdrop-blur-md">
+            <div className="mx-auto flex w-full max-w-[780px] items-start gap-3 text-[13px] text-red-600 dark:text-red-400">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="flex-1">{errorBanner}</div>
-              <button onClick={() => setErrorBanner(null)} className="text-xs font-bold">
+              <button
+                onClick={() => setErrorBanner(null)}
+                aria-label="Dismiss error"
+                className="rounded-full px-1.5 text-sm font-bold hover:bg-red-500/15"
+              >
                 ×
               </button>
             </div>
-          )}
+          </div>
+        )}
+
+        {/* Main Content Switch (Internal scroll container so sidebars stay 100% static!) */}
+        <main key={locale} className="animate-lang-swap flex min-h-0 flex-1 flex-col overflow-y-auto">
 
           {/* ================================================================= */}
           {/* TAB 1: MULTI-TURN PRIVATE / SAVED AI CHAT                         */}

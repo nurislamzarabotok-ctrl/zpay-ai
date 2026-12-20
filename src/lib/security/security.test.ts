@@ -226,4 +226,26 @@ describe("System Security Guards", () => {
     expect(verifyInvoiceToken(token, "inv_other")).toBeNull();
     expect(verifyInvoiceToken(`${token}tampered`, rec.invoiceId)).toBeNull();
   });
+
+  it("auto-compacts long multi-turn code conversations instead of throwing context-limit errors", () => {
+    const bigHtml = "<html>" + "a".repeat(15000) + "</html>";
+    const turns = [
+      { role: "user", content: "Create 3D game" },
+      { role: "assistant", content: bigHtml },
+      { role: "user", content: "Upgrade 1" },
+      { role: "assistant", content: bigHtml },
+      { role: "user", content: "Upgrade 2" },
+      { role: "assistant", content: bigHtml },
+      { role: "user", content: "Upgrade 3" },
+      { role: "assistant", content: bigHtml },
+      { role: "user", content: "Upgrade 4" },
+      { role: "assistant", content: bigHtml },
+      { role: "user", content: "Fix mouse look and enemies" },
+    ];
+    const clean = sanitizeConversation(turns);
+    expect(clean[clean.length - 1].content).toBe("Fix mouse look and enemies");
+    // Most recent assistant turn keeps full HTML, older turns compacted so total stays fast & bounded
+    expect(clean[clean.length - 2].content.length).toBeGreaterThan(14000);
+    expect(clean[1].content.length).toBeLessThan(2000);
+  });
 });

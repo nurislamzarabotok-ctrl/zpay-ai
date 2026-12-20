@@ -6,10 +6,11 @@ export interface ChatTurnMessage {
   content: string;
 }
 
-export const MAX_CHAT_TURNS = 16;
+export const MAX_CHAT_TURNS = 20;
 export const MAX_MESSAGE_CHARS = 10000;
-export const MAX_ASSISTANT_HISTORY_CHARS = 16000;
-export const MAX_TOTAL_CONVERSATION_CHARS = 60000;
+export const MAX_ASSISTANT_HISTORY_CHARS = 18000;
+export const MAX_OLDER_ASSISTANT_CHARS = 1200;
+export const MAX_TOTAL_CONVERSATION_CHARS = 48000;
 
 /**
  * Standard zero-cache headers for all private API responses so CDNs, proxies,
@@ -43,35 +44,58 @@ export function sanitizeConversation(raw: unknown): ChatTurnMessage[] {
   }
 
   const trimmedSlice = raw.slice(-MAX_CHAT_TURNS);
-  const cleaned: ChatTurnMessage[] = [];
-  let totalChars = 0;
+  const normalized: ChatTurnMessage[] = [];
 
   for (const item of trimmedSlice) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     const role = rec.role === "assistant" ? "assistant" : rec.role === "user" ? "user" : null;
     if (!role) continue;
-    let content = typeof rec.content === "string" ? rec.content.trim() : "";
+    const content = typeof rec.content === "string" ? rec.content.trim() : "";
     if (!content) continue;
     if (role === "user" && content.length > MAX_MESSAGE_CHARS) {
       throw new Error(`Message exceeds maximum length of ${MAX_MESSAGE_CHARS} characters.`);
     }
-    // Bound prior assistant responses gracefully so long AI answers never block follow-up turns
-    if (role === "assistant" && content.length > MAX_ASSISTANT_HISTORY_CHARS) {
-      content = `${content.slice(0, MAX_ASSISTANT_HISTORY_CHARS)}\n...[truncated for context]`;
-    }
-    totalChars += content.length;
-    if (totalChars > MAX_TOTAL_CONVERSATION_CHARS) {
-      throw new Error("Conversation context limit reached. Start a new private chat to continue.");
-    }
-    cleaned.push({ role, content });
+    normalized.push({ role, content });
   }
 
-  if (cleaned.length === 0 || cleaned[cleaned.length - 1].role !== "user") {
+  if (normalized.length === 0 || normalized[normalized.length - 1].role !== "user") {
     throw new Error("The latest message must be a non-empty user prompt.");
   }
 
-  return cleaned;
+  // Find the index of the MOST RECENT assistant message so its full generated code/HTML stays intact,
+  // while older outdated code generations are compacted cleanly so multi-turn chats NEVER crash!
+  let lastAssistantIdx = -1;
+  for (let i = normalized.length - 1; i >= 0; i--) {
+    if (normalized[i].role === "assistant") {
+      lastAssistantIdx = i;
+      break;
+    }
+  }
+
+  // Sliding-window pack from newest -> oldest within MAX_TOTAL_CONVERSATION_CHARS
+  const keptReversed: ChatTurnMessage[] = [];
+  let totalChars = 0;
+
+  for (let i = normalized.length - 1; i >= 0; i--) {
+    const turn = normalized[i];
+    let content = turn.content;
+    if (turn.role === "assistant") {
+      const cap = i === lastAssistantIdx ? MAX_ASSISTANT_HISTORY_CHARS : MAX_OLDER_ASSISTANT_CHARS;
+      if (content.length > cap) {
+        content = `${content.slice(0, cap)}\n...[earlier draft compacted]`;
+      }
+    }
+
+    const isLatestUser = i === normalized.length - 1;
+    if (!isLatestUser && totalChars + content.length > MAX_TOTAL_CONVERSATION_CHARS) {
+      break;
+    }
+    totalChars += content.length;
+    keptReversed.push({ role: turn.role, content });
+  }
+
+  return keptReversed.reverse();
 }
 
 /**
