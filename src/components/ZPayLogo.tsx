@@ -1,6 +1,10 @@
-import React from "react";
+"use client";
+
+import React, { useId } from "react";
 
 export function ZPayLogo({ size = 34 }: { size?: number }) {
+  const uid = useId().replace(/:/g, "");
+  const gradId = `zpayGold_${uid}`;
   return (
     <svg
       width={size}
@@ -12,7 +16,7 @@ export function ZPayLogo({ size = 34 }: { size?: number }) {
       className="shrink-0"
     >
       <defs>
-        <linearGradient id="zpayGold" x1="6" y1="4" x2="34" y2="36" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="6" y1="4" x2="34" y2="36" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#F7D060" />
           <stop offset="48%" stopColor="#D99B00" />
           <stop offset="100%" stopColor="#A67100" />
@@ -30,14 +34,14 @@ export function ZPayLogo({ size = 34 }: { size?: number }) {
       />
       <path
         d="M12.5 12.5H27.5L13 27.5H27.5"
-        stroke="url(#zpayGold)"
+        stroke={`url(#${gradId})`}
         strokeWidth="3.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M20 8.5V11.5M20 28.5V31.5"
-        stroke="url(#zpayGold)"
+        stroke={`url(#${gradId})`}
         strokeWidth="2.4"
         strokeLinecap="round"
       />

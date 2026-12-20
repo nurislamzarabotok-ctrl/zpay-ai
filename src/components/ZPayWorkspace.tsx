@@ -3122,7 +3122,7 @@ export default function ZPayWorkspace() {
 
                 <textarea
                   ref={inputRef}
-                  rows={1}
+                  rows={2}
                   value={chatInput}
                   onChange={(e) => {
                     setChatInput(e.target.value);
@@ -3142,11 +3142,11 @@ export default function ZPayWorkspace() {
                     }
                   }}
                   placeholder={t.chat.inputPlaceholder}
-                  className="max-h-[140px] min-h-[38px] w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-snug text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none sm:min-h-[48px] sm:text-[14px] sm:leading-relaxed"
+                  className="max-h-[140px] min-h-[48px] w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-snug text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none sm:text-[14px] sm:leading-relaxed"
                 />
 
-                <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[var(--border-main)] pt-2 sm:mt-2 sm:pt-2.5">
-                  <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+                <div className="mt-1.5 flex items-center justify-between gap-1.5 border-t border-[var(--border-main)] pt-2 sm:mt-2 sm:gap-2 sm:pt-2.5">
+                  <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto sm:flex-wrap sm:gap-1.5 sm:overflow-visible">
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -3158,7 +3158,8 @@ export default function ZPayWorkspace() {
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       title={t.workspace.attachFile}
-                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 text-[11.5px] font-medium transition hover:border-[var(--text-primary)]"
+                      aria-label={t.workspace.attachFile}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] text-[11.5px] font-medium transition hover:border-[var(--text-primary)] sm:w-auto sm:px-2.5"
                     >
                       <Paperclip className="h-3.5 w-3.5" />
                       <span className="hidden xl:inline">{t.workspace.attachFile}</span>
@@ -3168,7 +3169,7 @@ export default function ZPayWorkspace() {
                       aria-label={t.workspace.modelLabel}
                       value={selectedModel}
                       onChange={(e) => setSelectedModel(e.target.value)}
-                      className="h-8 max-w-[116px] shrink-0 truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-0 text-[11.5px] leading-8 font-medium outline-none focus:border-[var(--text-primary)] sm:max-w-[155px] sm:px-2.5"
+                      className="h-8 max-w-[78px] shrink-0 truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-0 text-[11px] leading-8 font-medium outline-none focus:border-[var(--text-primary)] sm:max-w-[155px] sm:px-2.5 sm:text-[11.5px]"
                     >
                       {availableModels.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -3190,7 +3191,7 @@ export default function ZPayWorkspace() {
                             ? "Ойлау және промптты жақсарту деңгейі"
                             : "Reasoning & prompt refinement level"
                       }
-                      className="inline-flex h-8 shrink-0 items-center rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5 text-[10.5px] font-medium"
+                      className="inline-flex h-8 shrink-0 items-center rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5 text-[10px] font-medium sm:text-[10.5px]"
                     >
                       {(
                         [
@@ -3215,7 +3216,7 @@ export default function ZPayWorkspace() {
                             setReasoningLevel(lvl.id);
                             updateSettings({ reasoningLevel: lvl.id });
                           }}
-                          className={`rounded-full px-2 py-0.5 transition ${
+                          className={`rounded-full px-1.5 py-0.5 transition sm:px-2 ${
                             reasoningLevel === lvl.id
                               ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -3232,14 +3233,16 @@ export default function ZPayWorkspace() {
                         setUseWebSearch((v) => !v);
                         if (!useWebSearch) setUseAmazonSearch(false);
                       }}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+                      title={locale === "en" ? "Web search" : locale === "ru" ? "Веб-поиск" : "Веб-іздеу"}
+                      aria-label={locale === "en" ? "Web search" : locale === "ru" ? "Веб-поиск" : "Веб-іздеу"}
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-full border text-[11.5px] font-medium transition sm:w-auto sm:px-2.5 ${
                         useWebSearch
                           ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
                           : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       <Globe className="h-3.5 w-3.5" />
-                      <span>{locale === "en" ? "Web" : locale === "ru" ? "Веб" : "Веб"}</span>
+                      <span className="hidden sm:inline">{locale === "en" ? "Web" : locale === "ru" ? "Веб" : "Веб"}</span>
                     </button>
 
                     <button
@@ -3248,14 +3251,16 @@ export default function ZPayWorkspace() {
                         setUseAmazonSearch((v) => !v);
                         if (!useAmazonSearch) setUseWebSearch(false);
                       }}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+                      title="Amazon Shopping (ZEC)"
+                      aria-label="Amazon Shopping"
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-full border text-[11.5px] font-medium transition sm:w-auto sm:px-2.5 ${
                         useAmazonSearch
                           ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
                           : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
-                      <span>Amazon</span>
+                      <span className="hidden sm:inline">Amazon</span>
                     </button>
                   </div>
 
@@ -3264,7 +3269,7 @@ export default function ZPayWorkspace() {
                     onClick={() => void handleSendMessage()}
                     disabled={sendingChat || (!chatInput.trim() && !attachedFile)}
                     aria-label={ex.sendAria}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35 sm:h-9 sm:w-9"
+                    className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35"
                   >
                     {sendingChat ? (
                       <RefreshCw className="h-4 w-4 animate-spin" />
