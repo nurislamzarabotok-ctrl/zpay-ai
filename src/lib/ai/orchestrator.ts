@@ -8,7 +8,12 @@ import {
   stitchContinuation,
   stripProtocolBlocksFromChat,
 } from "@/lib/artifacts/parser";
-import { runPrivateWebSearch, searchDuckDuckGo } from "@/lib/browser/search";
+import {
+  PrivateImageResult,
+  runPrivateWebSearch,
+  searchDuckDuckGo,
+  searchPrivateImages,
+} from "@/lib/browser/search";
 import {
   DirectProviderKeys,
   executeGeminiDirect,
@@ -60,6 +65,7 @@ export interface OrchestratorResult {
   chargedCents: number;
   remainingBalanceCents: number | null;
   products: RecommendedProduct[];
+  images: PrivateImageResult[];
   webSources: Array<{ title: string; url: string; snippet: string }>;
   artifacts: ArtifactFile[];
   agentSteps: AgentStepTrace[];
@@ -107,6 +113,16 @@ function shouldAutoWebSearch(prompt: string): boolean {
   if (isHeavyBuildPrompt(prompt)) return false;
   return /\b(current|today|latest|recent|news|price|geopolitic|2025|2026|weather|rate)\b|(текущ|сейчас|сегодня|новост|геополитик|последн|курс|актуальн|событ|қазір|бүгін|жаңалық|соңғы|бағам)/i.test(
     prompt
+  );
+}
+
+function isPhotoRequestPrompt(prompt: string): boolean {
+  if (isHeavyBuildPrompt(prompt)) return false;
+  return (
+    /(отправ\w*|покаж\w*|пришл\w*|скин\w*|найд\w*|да[йт]\w*|сдела\w*|сурет|жібер|көрсет|send|show|find|give).{0,24}(фото|фотк|картинк|изображен|сурет|photo|picture|image|pic)/i.test(
+      prompt
+    ) ||
+    /^(фото|фотки|картинки|сурет|photos? of|pictures? of|images? of)\s+/i.test(prompt.trim())
   );
 }
 
@@ -438,6 +454,7 @@ function buildSandboxReply(input: OrchestratorInput, startedAt: number): Orchest
       chargedCents: 3.3,
       remainingBalanceCents: null,
       products: sampleProducts,
+      images: [],
       webSources: [],
       artifacts: [],
       agentSteps: [
@@ -466,6 +483,7 @@ function buildSandboxReply(input: OrchestratorInput, startedAt: number): Orchest
     chargedCents: 0.5,
     remainingBalanceCents: null,
     products: [],
+    images: [],
     webSources: [],
     artifacts: [],
     agentSteps: [
@@ -536,6 +554,7 @@ export async function orchestratePrivateChat(
       chargedCents: shopRes.chargedCents,
       remainingBalanceCents: shopRes.remainingBalanceCents,
       products: shopRes.products || [],
+      images: [],
       webSources: [],
       artifacts: extractArtifactsFromMarkdown(shopRes.output),
       agentSteps: shopRes.agentSteps || [],
@@ -593,12 +612,34 @@ export async function orchestratePrivateChat(
     }
   }
 
-  // 2. Private Web Search (skipped on pure coding/3D builds or uploaded files!)
+  // 2. Private HD Photo Gallery Search (when user asks to show/send photos!)
+  let chatImages: PrivateImageResult[] = [];
+  if (!hasAttachment && isPhotoRequestPrompt(lastUserPrompt)) {
+    try {
+      chatImages = await searchPrivateImages(lastUserPrompt);
+      if (chatImages.length > 0) {
+        preSteps.push({
+          step: preSteps.length + 1,
+          name: `Private HD Photo Gallery (${chatImages.length} photos)`,
+          listingId: "private-photo-search",
+          orderId: `img_${Date.now()}`,
+          costCents: 0,
+          status: "completed",
+        });
+      }
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  // 2b. Private Web Search (skipped on pure coding/3D builds, photo requests, or uploaded files!)
   let webSources: Array<{ title: string; url: string; snippet: string }> = [];
-  const autoSearchTriggered = !heavyTask && !hasAttachment && shouldAutoWebSearch(lastUserPrompt);
+  const autoSearchTriggered =
+    !heavyTask && !hasAttachment && chatImages.length === 0 && shouldAutoWebSearch(lastUserPrompt);
   const runWeb =
     !heavyTask &&
     !hasAttachment &&
+    chatImages.length === 0 &&
     (autoSearchTriggered || (input.useWebSearch && input.reasoningLevel !== "low"));
 
   if (runWeb) {
@@ -635,6 +676,11 @@ export async function orchestratePrivateChat(
   const turnParts: string[] = [effectivePrompt];
   if (attachmentBlock) {
     turnParts.push(`[User uploaded file contents]:\n${attachmentBlock}`);
+  }
+  if (chatImages.length > 0) {
+    turnParts.push(
+      `[System note: ${chatImages.length} real HD photos matching the user's request are ALREADY displayed inline as a visual photo gallery directly inside your chat message below! Write a warm, concise 1-2 sentence caption in the user's language (do NOT say you cannot show photos and do NOT paste raw URLs).]`
+    );
   }
   if (webSources.length > 0) {
     turnParts.push(
@@ -966,6 +1012,7 @@ export async function orchestratePrivateChat(
     chargedCents: totalCostCents,
     remainingBalanceCents: mainRes.remainingBalanceCents,
     products: [],
+    images: chatImages,
     webSources,
     artifacts,
     agentSteps,

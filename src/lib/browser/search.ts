@@ -284,3 +284,157 @@ export async function runPrivateWebSearch(
 
   return { engine: resolvedEngine, results };
 }
+
+export interface PrivateImageResult {
+  title: string;
+  imageUrl: string;
+  fullUrl: string;
+  source: string;
+}
+
+const PHOTO_RU_KZ_TO_EN: Array<[RegExp, string]> = [
+  [/тюльпан\w*|қызғалдақ\w*/i, "tulips flowers"],
+  [/роз[аыуе]?\b|раушан\w*/i, "roses flowers"],
+  [/цвет\w*|гүл\w*/i, "beautiful flowers"],
+  [/кот\w*|кошк\w*|мысық\w*/i, "cute cat"],
+  [/собак\w*|щен\w*|ит\b/i, "dog portrait"],
+  [/алмат\w*/i, "Almaty Kazakhstan mountains"],
+  [/астан\w*/i, "Astana Kazakhstan skyline"],
+  [/казахстан\w*|қазақстан\w*/i, "Kazakhstan landscape"],
+  [/гор[аыу]?\b|тау\w*/i, "scenic mountains"],
+  [/море|океан|теңіз/i, "ocean beach sunset"],
+  [/космос|галактик\w*|планет\w*/i, "space galaxy nebula"],
+  [/закат\w*|күн бату/i, "golden sunset sky"],
+  [/машин\w*|автомоб\w*|спорткар/i, "sports car"],
+  [/природ\w*|табиғат/i, "nature landscape"],
+  [/лес\w*|орман/i, "green forest"],
+  [/кофе|coffee/i, "latte coffee cup"],
+];
+
+function extractPhotoKeywords(rawPrompt: string): { original: string; english: string } {
+  const cleaned = rawPrompt
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(
+      /\b(отправь|покажи|пришли|скинь|найди|выдай|пожалуйста|мне|просто|фотографи[юияй]|фото|фотк[уи]|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|сурет\w*|жібер\w*|көрсет\w*|send|show|find|give|me|some|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|of|a|an|the)\b/gi,
+      " "
+    )
+    .replace(/[«»"'`?!.,;:()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 70);
+
+  let english = cleaned;
+  for (const [rx, en] of PHOTO_RU_KZ_TO_EN) {
+    if (rx.test(rawPrompt)) {
+      english = en;
+      break;
+    }
+  }
+  return { original: cleaned || rawPrompt.slice(0, 50), english: english || cleaned || "flowers" };
+}
+
+async function searchOpenverseImages(query: string): Promise<PrivateImageResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=6`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ZPayAI/1.0 (https://zpay-ai.vercel.app)" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      results?: Array<{ title?: string; url?: string; thumbnail?: string; source?: string }>;
+    };
+    const items: PrivateImageResult[] = [];
+    for (const r of data.results || []) {
+      const full = parseSafePublicHttpsUrl(r.url || "")?.toString();
+      const thumb = parseSafePublicHttpsUrl(r.thumbnail || r.url || "")?.toString();
+      if (!full || !thumb) continue;
+      if (/\.svg(\?|$)/i.test(full)) continue;
+      items.push({
+        title: String(r.title || query).slice(0, 80),
+        imageUrl: thumb,
+        fullUrl: full,
+        source: r.source || "openverse",
+      });
+      if (items.length >= 4) break;
+    }
+    return items;
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+async function searchWikimediaImages(query: string): Promise<PrivateImageResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=6&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&prop=imageinfo&iiprop=url|mime&iiurlwidth=900`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ZPayAI/1.0 (https://zpay-ai.vercel.app)" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          { title?: string; imageinfo?: Array<{ url?: string; thumburl?: string; mime?: string }> }
+        >;
+      };
+    };
+    const items: PrivateImageResult[] = [];
+    for (const page of Object.values(data.query?.pages || {})) {
+      const info = page.imageinfo?.[0];
+      if (!info || !/^image\/(jpeg|png|webp)/i.test(info.mime || "")) continue;
+      const thumb = parseSafePublicHttpsUrl(info.thumburl || info.url || "")?.toString();
+      const full = parseSafePublicHttpsUrl(info.url || "")?.toString();
+      if (!thumb || !full) continue;
+      items.push({
+        title: String(page.title || query)
+          .replace(/^File:/i, "")
+          .replace(/\.[^.]+$/, "")
+          .replace(/_/g, " ")
+          .slice(0, 80),
+        imageUrl: thumb,
+        fullUrl: full,
+        source: "wikimedia",
+      });
+      if (items.length >= 4) break;
+    }
+    return items;
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+}
+
+/**
+ * Finds 3-4 real HD CC-licensed photos privately (no tracking, no API key needed)
+ * via Openverse + Wikimedia Commons so ZPayAI can display crisp photo galleries inline in chat!
+ */
+export async function searchPrivateImages(rawPrompt: string): Promise<PrivateImageResult[]> {
+  const { original, english } = extractPhotoKeywords(rawPrompt);
+  const [ovRes, wmRes] = await Promise.all([
+    searchOpenverseImages(english),
+    searchWikimediaImages(original),
+  ]);
+  const merged: PrivateImageResult[] = [];
+  const seen = new Set<string>();
+  for (const item of [...ovRes, ...wmRes]) {
+    if (seen.has(item.fullUrl)) continue;
+    seen.add(item.fullUrl);
+    merged.push(item);
+    if (merged.length >= 4) break;
+  }
+  if (merged.length === 0 && english !== original) {
+    return searchWikimediaImages(english);
+  }
+  return merged;
+}

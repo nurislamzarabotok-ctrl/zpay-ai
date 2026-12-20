@@ -176,6 +176,7 @@ interface ChatMessageItem {
   refinedPrompt?: string | null;
   liveOverpay?: boolean;
   products?: RecommendedProduct[];
+  images?: Array<{ title: string; imageUrl: string; fullUrl: string; source: string }>;
   webSources?: Array<{ title: string; url: string; snippet: string }>;
   artifacts?: ArtifactFile[];
   planSteps?: AgentPlanStep[];
@@ -878,6 +879,7 @@ export default function ZPayWorkspace() {
         refinedPrompt: typeof data.refinedPrompt === "string" ? data.refinedPrompt : null,
         liveOverpay: Boolean(data.liveOverpay),
         products: Array.isArray(data.products) ? data.products : [],
+        images: Array.isArray(data.images) ? data.images : [],
         webSources: incomingWebSources,
         artifacts: incomingArtifacts,
         planSteps: incomingPlan,
@@ -2040,6 +2042,35 @@ export default function ZPayWorkspace() {
                                         : "Model returned an empty reply — try switching to Auto or Claude Haiku.")
                                 }
                               />
+
+                              {/* Inline ChatGPT-Style Private HD Photo Gallery */}
+                              {msg.images && msg.images.length > 0 && (
+                                <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                  {msg.images.map((img, imgIdx) => (
+                                    <a
+                                      key={`${img.fullUrl}_${imgIdx}`}
+                                      href={img.fullUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="group relative overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] transition hover:border-[var(--accent-gold)]"
+                                    >
+                                      <img
+                                        src={img.imageUrl}
+                                        alt={img.title}
+                                        loading="lazy"
+                                        referrerPolicy="no-referrer"
+                                        className="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                                      />
+                                      <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                                        <span className="truncate font-medium text-[var(--text-primary)]">
+                                          {img.title}
+                                        </span>
+                                        <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
+                                      </div>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
                             </div>
 
                             {/* Instant Per-File Download & Folder Studio Cards right inside Chat */}

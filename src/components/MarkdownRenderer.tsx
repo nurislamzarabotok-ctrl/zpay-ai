@@ -85,6 +85,29 @@ export function MarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
+    // Standalone safe HTTPS Markdown image: ![alt](https://...)
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)$/);
+    if (imgMatch) {
+      blocks.push(
+        <figure key={blockKey++} className="my-3 overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]">
+          <img
+            src={imgMatch[2]}
+            alt={imgMatch[1] || "Image"}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="max-h-[380px] w-full object-cover"
+          />
+          {imgMatch[1] && (
+            <figcaption className="px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+              {imgMatch[1]}
+            </figcaption>
+          )}
+        </figure>
+      );
+      i++;
+      continue;
+    }
+
     if (trimmed.startsWith("```")) {
       const codeLines: string[] = [];
       i++;
