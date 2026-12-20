@@ -15,6 +15,7 @@ import {
   Globe,
   HardDrive,
   Lock,
+  Menu,
   MessageSquare,
   Moon,
   Package,
@@ -322,6 +323,7 @@ export default function ZPayWorkspace() {
   const [activityLog, setActivityLog] = useState<AgentActivityItem[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [openModal, setOpenModal] = useState<"help" | "privacy" | "settings" | "styling" | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [draggingPane, setDraggingPane] = useState<"sidebar" | "browser" | null>(null);
 
   // Local AES-256-GCM Vault state (No-Account Password Lock!)
@@ -448,6 +450,12 @@ export default function ZPayWorkspace() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sendingChat]);
+
+  useEffect(() => {
+    if (!chatInput && inputRef.current) {
+      inputRef.current.style.height = "auto";
+    }
+  }, [chatInput]);
 
   // Live ticking stopwatch while AI model is thinking
   useEffect(() => {
@@ -843,7 +851,9 @@ export default function ZPayWorkspace() {
           return Array.from(map.values());
         });
         setSelectedStudioPath(incomingArtifacts[0].path);
-        openRightToolTab("studio");
+        if (typeof window === "undefined" || window.innerWidth >= 1024) {
+          openRightToolTab("studio");
+        }
       }
 
       const stepsList: AgentStepTrace[] = Array.isArray(data.agentSteps) ? data.agentSteps : [];
@@ -1419,7 +1429,7 @@ export default function ZPayWorkspace() {
   }
 
   return (
-    <div className="relative flex h-screen overflow-hidden text-[var(--text-primary)]">
+    <div className="relative flex h-[100dvh] w-full overflow-hidden text-[var(--text-primary)]">
       {/* Interactive Cursor / Swipe / AI-Thinking Ambient Background */}
       <AmbientBackground
         mode={settings.ambientMotion}
@@ -1693,13 +1703,275 @@ export default function ZPayWorkspace() {
       )}
 
       {/* ===================================================================== */}
+      {/* MOBILE SLIDE-OVER NAVIGATION & SAVED CHATS DRAWER (< 768px)           */}
+      {/* ===================================================================== */}
+      {mobileMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile menu"
+          onClick={() => setMobileMenuOpen(false)}
+          className="animate-backdrop fixed inset-0 z-50 flex bg-black/50 backdrop-blur-xs md:hidden"
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="animate-drawer-left theme-surface flex h-[100dvh] w-[min(84vw,300px)] flex-col border-r border-[var(--border-main)] bg-[var(--bg-sidebar)] px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            {/* Top Logo + Close */}
+            <div className="mb-3 flex shrink-0 items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <ZPayLogo size={28} />
+                <span className="text-[15px] font-bold tracking-tight">ZPayAI</span>
+              </div>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close menu"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              onClick={() => {
+                handleStartNewChat();
+                setMobileMenuOpen(false);
+              }}
+              className="theme-surface mb-3 flex min-h-[42px] w-full shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-3.5 py-2 text-[13.5px] font-semibold text-[var(--text-primary)]"
+            >
+              <Plus className="h-4 w-4 text-[var(--accent-gold)]" />
+              <span>{t.sidebar.newChat}</span>
+            </button>
+
+            {/* Per-Chat Privacy Mode Toggle inside Mobile Drawer */}
+            <div className="mb-3 shrink-0 space-y-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
+              <div className="grid grid-cols-2 rounded-full bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
+                <button
+                  onClick={() => handleToggleCurrentChatPrivacy(true)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-full py-1.5 font-medium transition ${
+                    isPrivateChat
+                      ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{ex.privateMode}</span>
+                </button>
+                <button
+                  onClick={() => handleToggleCurrentChatPrivacy(false)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-full py-1.5 font-medium transition ${
+                    !isPrivateChat
+                      ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{ex.savedMode}</span>
+                </button>
+              </div>
+              {sessionUnlocked && (
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--accent-green)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-green)]" />
+                    {activeSpendSession
+                      ? `${formatUsd(activeSpendSession.cap_cents ?? settings.spendSessionCapCents)} ${ex.capSuffix}`
+                      : t.chat.sessionActive}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handlePanicWipe();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-400/40 px-2 py-0.5 text-[11px] font-medium text-red-500"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t.chat.wipeBtn}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Saved Chats List */}
+            <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--border-main)] pt-3">
+              <div className="mb-1.5 flex items-center justify-between px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span>{ex.chatsHeading}</span>
+                {vaultEnabled && <Lock className="h-3 w-3 text-[var(--accent-green)]" />}
+              </div>
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+                {savedChats.length === 0 ? (
+                  <div className="px-2 py-2 text-[12px] text-[var(--text-muted)]">
+                    {ex.noSavedChats}
+                  </div>
+                ) : (
+                  savedChats.map((thread) => {
+                    const isCurrent =
+                      !isPrivateChat && activeTab === "workspace" && thread.id === activeChatId;
+                    return (
+                      <div
+                        key={thread.id}
+                        onClick={() => {
+                          handleOpenSavedChat(thread);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[13px] transition ${
+                          isCurrent
+                            ? "bg-[var(--bg-pill-active)] font-semibold text-[var(--text-primary)]"
+                            : "text-[var(--text-secondary)] active:bg-[var(--bg-pill-active)]"
+                        }`}
+                      >
+                        <span className="truncate">{thread.title}</span>
+                        <button
+                          onClick={(e) => handleDeleteSavedChat(thread.id, e)}
+                          aria-label="Delete chat"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] active:text-red-500"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Bottom Controls: Styling, Settings, Theme, Language, Help/Privacy */}
+            <div className="shrink-0 space-y-2.5 border-t border-[var(--border-main)] pt-3">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setOpenModal("styling");
+                  }}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)]"
+                >
+                  <Palette className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+                  <span>{ex.styling}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setOpenModal("settings");
+                  }}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)]"
+                >
+                  <Settings className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                  <span>{ex.settings}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div
+                  role="group"
+                  aria-label="Theme switcher"
+                  className="theme-surface relative grid w-[68px] grid-cols-2 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5"
+                >
+                  <span
+                    style={{
+                      transform: resolvedTheme === "dark" ? "translateX(100%)" : "translateX(0%)",
+                    }}
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-[var(--accent-gold-soft)] transition-transform duration-300 ease-out"
+                  />
+                  <button
+                    aria-label={t.sidebar.lightTheme}
+                    onClick={() =>
+                      updateSettings({
+                        theme: "light",
+                        customBg: "",
+                        customFg: "",
+                        stylePreset: "warm-paper",
+                      })
+                    }
+                    className="relative z-10 flex h-7 items-center justify-center text-[var(--text-primary)]"
+                  >
+                    <Sun className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    aria-label={t.sidebar.darkTheme}
+                    onClick={() =>
+                      updateSettings({
+                        theme: "dark",
+                        customBg: "",
+                        customFg: "",
+                        stylePreset: "obsidian-gold",
+                      })
+                    }
+                    className="relative z-10 flex h-7 items-center justify-center text-[var(--text-primary)]"
+                  >
+                    <Moon className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Language switcher"
+                  className="theme-surface relative grid w-[124px] grid-cols-3 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px] font-semibold"
+                >
+                  <span
+                    style={{ transform: `translateX(${locIdx * 100}%)` }}
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(33.333%-2px)] rounded-full bg-[var(--btn-primary-bg)] transition-transform duration-300 ease-out"
+                  />
+                  {LOCALES.map((loc) => (
+                    <button
+                      key={loc}
+                      onClick={() => applyLocale(loc)}
+                      className={`relative z-10 py-1 uppercase transition-colors duration-200 ${
+                        locale === loc
+                          ? "text-[var(--btn-primary-fg)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {loc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between px-1 text-[12px] text-[var(--text-secondary)]">
+                <div className="flex items-center gap-3.5">
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setOpenModal("help");
+                    }}
+                    className="py-1"
+                  >
+                    {t.sidebar.help}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setOpenModal("privacy");
+                    }}
+                    className="py-1"
+                  >
+                    {t.sidebar.privacyPolicy}
+                  </button>
+                </div>
+                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                  1 ZEC ≈ ${status?.quote.zecUsd.toFixed(0) ?? "—"}
+                </span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
       {/* CENTER WORKSPACE COLUMN (Scrolls independently while sidebars stay fixed) */}
       {/* ===================================================================== */}
-      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
+      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Minimal Top Header with Collapsible Panel Toggles */}
-        <header className="theme-surface z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-main)] bg-[var(--bg-app)]/78 px-3.5 backdrop-blur-md sm:px-6">
-          {/* Left: Sidebar Toggle + Per-Chat Privacy Mode Toggle + Active Session */}
+        <header className="theme-surface z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-main)] bg-[var(--bg-app)]/88 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:h-14 sm:px-6 md:pt-0">
+          {/* Left: Mobile Menu Button OR Desktop Sidebar Toggle + Per-Chat Privacy Mode Toggle */}
           <div className="flex min-w-0 items-center gap-2">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open menu"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] md:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+
             {!sidebarOpen && (
               <button
                 onClick={() => setSidebarOpen(true)}
@@ -1711,14 +1983,17 @@ export default function ZPayWorkspace() {
               </button>
             )}
 
-            <div className="flex items-center gap-2 md:hidden">
-              <ZPayLogo size={26} />
-              <span className="text-[14.5px] font-bold tracking-tight">ZPayAI</span>
-            </div>
+            <button
+              onClick={() => setActiveTab("workspace")}
+              className="flex min-w-0 items-center gap-1.5 md:hidden"
+            >
+              <ZPayLogo size={24} />
+              <span className="truncate text-[14.5px] font-bold tracking-tight">ZPayAI</span>
+            </button>
 
             {/* Per-Chat Mode Toggle: Private (RAM) vs Saved */}
             {activeTab === "workspace" && (
-              <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
+              <div className="hidden min-w-0 items-center gap-1.5 md:flex">
                 <div
                   title={isPrivateChat ? ex.privateHint : ex.savedHint}
                   className="inline-flex shrink-0 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px]"
@@ -1775,29 +2050,24 @@ export default function ZPayWorkspace() {
             )}
           </div>
 
-          {/* Right: Lock (if enabled) + Live Balance + Refresh + Side Browser Toggle */}
-          <div className="flex items-center gap-2">
-            {/* Mobile Styling & Settings shortcuts */}
-            <button
-              onClick={() => setOpenModal("styling")}
-              aria-label={ex.styling}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--accent-gold)] md:hidden"
-            >
-              <Palette className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={() => setOpenModal("settings")}
-              aria-label={ex.settings}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] md:hidden"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
+          {/* Right: Quick New Chat (mobile) + Lock + Live Balance + Refresh + Side Browser Toggle */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {activeTab === "workspace" && messages.length > 0 && (
+              <button
+                onClick={() => handleStartNewChat()}
+                aria-label={t.sidebar.newChat}
+                title={t.sidebar.newChat}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--accent-gold)] md:hidden"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            )}
 
             {vaultEnabled && (
               <button
                 onClick={() => setVaultLocked(true)}
                 title={ex.lockApp}
-                className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--text-primary)]"
+                className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--text-primary)] sm:px-2.5"
               >
                 <Lock className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
                 <span className="hidden sm:inline">{ex.lockApp}</span>
@@ -1806,7 +2076,7 @@ export default function ZPayWorkspace() {
 
             <button
               onClick={() => setActiveTab("treasury")}
-              className="flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-1 text-[12px] font-medium tabular transition hover:border-[var(--border-strong)]"
+              className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 text-[11.5px] font-medium tabular transition hover:border-[var(--border-strong)] sm:px-3 sm:text-[12px]"
             >
               <span
                 className={`h-2 w-2 rounded-full ${
@@ -1832,7 +2102,7 @@ export default function ZPayWorkspace() {
               onClick={() => setBrowserOpen((v) => !v)}
               title={ex.toggleBrowser}
               aria-label={ex.toggleBrowser}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition ${
+              className={`hidden h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition md:inline-flex ${
                 browserOpen
                   ? "border-[var(--text-primary)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
                   : "border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1870,60 +2140,59 @@ export default function ZPayWorkspace() {
           {/* TAB 1: MULTI-TURN PRIVATE / SAVED AI CHAT                         */}
           {/* ================================================================= */}
           {activeTab === "workspace" && (
-            <div className="animate-tab-enter flex flex-1 flex-col justify-between">
-              <div className="mx-auto w-full max-w-[780px] flex-1 px-4 py-6 sm:px-6">
-                {messages.length === 0 ? (
-                  <div className="flex min-h-[52vh] flex-col items-center justify-center text-center">
-                    <div className="mb-5 h-16 w-16 overflow-hidden rounded-[20px] border border-[var(--border-main)] bg-white shadow-xs">
-                      <img
-                        src="/brand/zpay-emblem.png"
-                        alt="ZPayAI"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <h1 className="text-[28px] font-semibold tracking-[-0.03em] sm:text-[36px]">
-                      {t.chat.greeting}
-                    </h1>
-                    <p className="mt-2 max-w-lg text-[13.5px] text-[var(--text-secondary)]">
-                      {t.chat.subGreeting}
-                    </p>
-
-                    <div className="mt-8 grid w-full grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
-                      {t.chat.starters.map((st) => (
-                        <button
-                          key={st.title}
-                          onClick={() => {
-                            setChatMode(st.mode);
-                            setUseAmazonSearch(st.enableAmazon);
-                            setChatInput(st.prompt);
-                            setTimeout(() => inputRef.current?.focus(), 40);
-                          }}
-                          className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 transition hover:border-[var(--border-strong)]"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[13.5px] font-semibold">{st.title}</span>
-                            {st.enableAmazon && (
-                              <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-gold)]">
-                                Amazon
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                            {st.desc}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
+            <div className="animate-tab-enter mx-auto flex w-full max-w-[780px] flex-1 flex-col px-3 py-4 sm:px-6 sm:py-6">
+              {messages.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center py-4 text-center sm:min-h-[50vh]">
+                  <div className="mb-3.5 h-12 w-12 overflow-hidden rounded-[16px] border border-[var(--border-main)] bg-white shadow-xs sm:mb-5 sm:h-16 sm:w-16 sm:rounded-[20px]">
+                    <img
+                      src="/brand/zpay-emblem.png"
+                      alt="ZPayAI"
+                      className="h-full w-full object-cover"
+                    />
                   </div>
-                ) : (
-                  <div className="space-y-6 pb-6">
-                    {messages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                  <h1 className="text-[23px] font-semibold leading-tight tracking-[-0.03em] sm:text-[36px]">
+                    {t.chat.greeting}
+                  </h1>
+                  <p className="mt-1.5 max-w-md px-2 text-[12.5px] text-[var(--text-secondary)] sm:mt-2 sm:max-w-lg sm:text-[13.5px]">
+                    {t.chat.subGreeting}
+                  </p>
+
+                  <div className="mt-5 grid w-full grid-cols-1 gap-2 text-left sm:mt-8 sm:grid-cols-2 sm:gap-2.5">
+                    {t.chat.starters.map((st) => (
+                      <button
+                        key={st.title}
+                        onClick={() => {
+                          setChatMode(st.mode);
+                          setUseAmazonSearch(st.enableAmazon);
+                          setChatInput(st.prompt);
+                          setTimeout(() => inputRef.current?.focus(), 40);
+                        }}
+                        className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3 transition hover:border-[var(--border-strong)] active:scale-[0.99] sm:p-4"
                       >
-                        {msg.role === "user" ? (
-                          <div className="max-w-[85%] rounded-3xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-4 py-3 text-[14px] leading-relaxed">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-semibold sm:text-[13.5px]">{st.title}</span>
+                          {st.enableAmazon && (
+                            <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-gold)]">
+                              Amazon
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[var(--text-secondary)] sm:mt-1 sm:text-[12px] sm:leading-relaxed">
+                          {st.desc}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-5 pb-4 sm:space-y-6 sm:pb-6">
+                  {messages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                    >
+                      {msg.role === "user" ? (
+                        <div className="max-w-[90%] rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[14px] leading-relaxed sm:max-w-[85%] sm:rounded-3xl sm:px-4 sm:py-3">
                             {msg.attachmentName && (
                               <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                                 <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
@@ -2331,218 +2600,9 @@ export default function ZPayWorkspace() {
                         </span>
                       </div>
                     )}
-                    <div ref={chatEndRef} />
-                  </div>
-                )}
-              </div>
-
-              {/* Sticky Bottom Composer with Drag-and-Drop + Compact Single-Line Toolbar */}
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFiles(true);
-                }}
-                onDragLeave={() => setIsDraggingFiles(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDraggingFiles(false);
-                  const dropped = e.dataTransfer.files?.[0];
-                  if (dropped) void ingestUploadedFile(dropped);
-                }}
-                className="sticky bottom-14 z-10 bg-gradient-to-t from-[var(--bg-app)]/95 via-[var(--bg-app)]/75 to-transparent px-4 pt-3 pb-4 md:bottom-0"
-              >
-                <div className="mx-auto max-w-[780px]">
-                  <div
-                    className={`theme-surface rounded-[24px] border bg-[var(--bg-card)]/95 p-3 shadow-[0_6px_28px_-14px_rgba(0,0,0,0.14)] backdrop-blur-md ${
-                      isDraggingFiles
-                        ? "border-[var(--accent-gold)] ring-2 ring-[var(--accent-gold)]/30"
-                        : "border-[var(--border-strong)]"
-                    }`}
-                  >
-                    {attachedFile && (
-                      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-subtle)] px-3 py-1.5 text-[11.5px]">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {attachedFile.imagePreview ? (
-                            <img
-                              src={attachedFile.imagePreview}
-                              alt={attachedFile.name}
-                              className="h-7 w-7 shrink-0 rounded-md object-cover"
-                            />
-                          ) : (
-                            <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-green)]" />
-                          )}
-                          <span className="truncate font-medium">{attachedFile.name}</span>
-                          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                            sha256:{attachedFile.sha256Short}…
-                          </span>
-                        </div>
-                        <button
-                          onClick={() => setAttachedFile(null)}
-                          className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-
-                    <textarea
-                      ref={inputRef}
-                      rows={2}
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (settings.sendShortcut === "ctrl_enter") {
-                          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                            e.preventDefault();
-                            void handleSendMessage();
-                          }
-                        } else if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendMessage();
-                        }
-                      }}
-                      placeholder={t.chat.inputPlaceholder}
-                      className="w-full resize-none bg-transparent px-2 py-1 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none"
-                    />
-
-                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--border-main)] pt-2.5">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept=".pdf,.docx,.txt,.md,.json,.csv,.tsv,.html,.css,.js,.jsx,.ts,.tsx,.py,.sol,.rs,.sql,.log,.png,.jpg,.jpeg,.webp"
-                          onChange={handleFileAttach}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          title={t.workspace.attachFile}
-                          className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 text-[11.5px] font-medium transition hover:border-[var(--text-primary)]"
-                        >
-                          <Paperclip className="h-3.5 w-3.5" />
-                          <span className="hidden xl:inline">{t.workspace.attachFile}</span>
-                        </button>
-
-                        <select
-                          aria-label={t.workspace.modelLabel}
-                          value={selectedModel}
-                          onChange={(e) => setSelectedModel(e.target.value)}
-                          className="h-8 max-w-[150px] truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 py-0 text-[11.5px] leading-8 font-medium outline-none focus:border-[var(--text-primary)]"
-                        >
-                          {availableModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.id === "auto"
-                                ? "Auto"
-                                : `${m.label.replace(/\s*\([^)]*\)/g, "")} · ${m.provider}`}
-                            </option>
-                          ))}
-                        </select>
-
-                        {/* 3-Level Reasoning & Prompt Optimizer Pill (Low / Medium / High) */}
-                        <div
-                          role="group"
-                          aria-label="Reasoning level"
-                          title={
-                            locale === "ru"
-                              ? "Уровень рассуждения и улучшения промпта"
-                              : locale === "kz"
-                                ? "Ойлау және промптты жақсарту деңгейі"
-                                : "Reasoning & prompt refinement level"
-                          }
-                          className="inline-flex h-8 items-center rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5 text-[10.5px] font-medium"
-                        >
-                          {(
-                            [
-                              {
-                                id: "low" as ReasoningLevel,
-                                label: locale === "ru" ? "Низк" : locale === "kz" ? "Төм" : "Low",
-                              },
-                              {
-                                id: "medium" as ReasoningLevel,
-                                label: locale === "ru" ? "Сред" : locale === "kz" ? "Орт" : "Med",
-                              },
-                              {
-                                id: "high" as ReasoningLevel,
-                                label: locale === "ru" ? "Выс" : locale === "kz" ? "Жоғ" : "High",
-                              },
-                            ]
-                          ).map((lvl) => (
-                            <button
-                              key={lvl.id}
-                              type="button"
-                              onClick={() => {
-                                setReasoningLevel(lvl.id);
-                                updateSettings({ reasoningLevel: lvl.id });
-                              }}
-                              className={`rounded-full px-2 py-0.5 transition ${
-                                reasoningLevel === lvl.id
-                                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
-                                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                              }`}
-                            >
-                              {lvl.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUseWebSearch((v) => !v);
-                            if (!useWebSearch) setUseAmazonSearch(false);
-                          }}
-                          className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
-                            useWebSearch
-                              ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
-                              : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <Globe className="h-3.5 w-3.5" />
-                          <span>{locale === "en" ? "Web" : locale === "ru" ? "Веб" : "Веб"}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUseAmazonSearch((v) => !v);
-                            if (!useAmazonSearch) setUseWebSearch(false);
-                          }}
-                          className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
-                            useAmazonSearch
-                              ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
-                              : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <ShoppingBag className="h-3.5 w-3.5" />
-                          <span>Amazon</span>
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleSendMessage()}
-                        disabled={sendingChat || (!chatInput.trim() && !attachedFile)}
-                        aria-label={ex.sendAria}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35"
-                      >
-                        {sendingChat ? (
-                          <RefreshCw className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <ArrowUp className="h-4 w-4" />
-                        )}
-                      </button>
+                      <div ref={chatEndRef} />
                     </div>
-                  </div>
-
-                  <div className="mt-2 flex items-center justify-between px-2 text-[11px] text-[var(--text-muted)]">
-                    <span>{isPrivateChat ? ex.privateHint : ex.savedHint}</span>
-                    <span className="font-mono tabular">
-                      1 ZEC ≈ ${status?.quote.zecUsd.toFixed(2) ?? "—"}
-                    </span>
-                  </div>
-                </div>
-              </div>
+                  )}
             </div>
           )}
 
@@ -2550,52 +2610,52 @@ export default function ZPayWorkspace() {
           {/* TAB 2: BALANCE + RECENT OPERATIONS (Unified Zillions Wallet View) */}
           {/* ================================================================= */}
           {activeTab === "treasury" && (
-            <div className="animate-tab-enter mx-auto w-full max-w-[920px] px-4 py-8 sm:px-8">
-              <div className="mb-6 border-b border-[var(--border-main)] pb-5">
-                <h1 className="text-[28px] font-semibold tracking-tight">{t.treasury.heading}</h1>
-                <p className="mt-1.5 text-[13.5px] text-[var(--text-secondary)]">
+            <div className="animate-tab-enter mx-auto w-full max-w-[920px] px-3.5 py-5 sm:px-8 sm:py-8">
+              <div className="mb-5 border-b border-[var(--border-main)] pb-4 sm:mb-6 sm:pb-5">
+                <h1 className="text-[22px] font-semibold tracking-tight sm:text-[28px]">{t.treasury.heading}</h1>
+                <p className="mt-1 text-[12.5px] text-[var(--text-secondary)] sm:mt-1.5 sm:text-[13.5px]">
                   {t.treasury.subtitle}
                 </p>
               </div>
 
-              <div className="mb-6 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
-                  <div className="text-[12px] text-[var(--text-secondary)]">
+              <div className="mb-5 grid grid-cols-2 gap-2.5 sm:mb-6 sm:gap-3.5 lg:grid-cols-4">
+                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 sm:p-4">
+                  <div className="text-[11.5px] text-[var(--text-secondary)] sm:text-[12px]">
                     {t.treasury.creditsCard}
                   </div>
-                  <div className="mt-1.5 font-mono text-[24px] font-semibold tabular">
+                  <div className="mt-1 font-mono text-[20px] font-semibold tabular sm:mt-1.5 sm:text-[24px]">
                     {overpayConnected ? formatUsd(coreBalanceCents) : "—"}
                   </div>
                   {estRunwayCalls !== null && (
-                    <div className="mt-1 text-[11.5px] text-[var(--text-muted)]">
+                    <div className="mt-1 text-[11px] text-[var(--text-muted)] sm:text-[11.5px]">
                       ~{estRunwayCalls.toLocaleString()} {t.treasury.runwaySuffix}
                     </div>
                   )}
                 </div>
 
-                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
-                  <div className="text-[12px] text-[var(--text-secondary)]">
+                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 sm:p-4">
+                  <div className="text-[11.5px] text-[var(--text-secondary)] sm:text-[12px]">
                     {t.treasury.revenueCard}
                   </div>
-                  <div className="mt-1.5 font-mono text-[24px] font-semibold tabular">
+                  <div className="mt-1 font-mono text-[20px] font-semibold tabular sm:mt-1.5 sm:text-[24px]">
                     {formatUsd(status?.economics.grossRevenueCents ?? 0)}
                   </div>
                 </div>
 
-                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
-                  <div className="text-[12px] text-[var(--text-secondary)]">
+                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 sm:p-4">
+                  <div className="text-[11.5px] text-[var(--text-secondary)] sm:text-[12px]">
                     {t.treasury.spendCard}
                   </div>
-                  <div className="mt-1.5 font-mono text-[24px] font-semibold text-[var(--accent-gold)] tabular">
+                  <div className="mt-1 font-mono text-[20px] font-semibold text-[var(--accent-gold)] tabular sm:mt-1.5 sm:text-[24px]">
                     {formatUsd(status?.economics.totalInferenceCostCents ?? 0)}
                   </div>
                 </div>
 
-                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
-                  <div className="text-[12px] text-[var(--text-secondary)]">
+                <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-3.5 sm:p-4">
+                  <div className="text-[11.5px] text-[var(--text-secondary)] sm:text-[12px]">
                     {t.treasury.surplusCard}
                   </div>
-                  <div className="mt-1.5 font-mono text-[24px] font-semibold text-[var(--accent-green)] tabular">
+                  <div className="mt-1 font-mono text-[20px] font-semibold text-[var(--accent-green)] tabular sm:mt-1.5 sm:text-[24px]">
                     +{formatUsd(status?.economics.netSurplusCents ?? 0)}
                   </div>
                 </div>
@@ -2762,10 +2822,10 @@ export default function ZPayWorkspace() {
           {/* TAB 3: PAY & QR (ZIP-321 + SHA-256 Receipt Verifier)              */}
           {/* ================================================================= */}
           {activeTab === "payQr" && (
-            <div className="animate-tab-enter mx-auto w-full max-w-[920px] px-4 py-8 sm:px-8">
-              <div className="mb-6 border-b border-[var(--border-main)] pb-5">
-                <h1 className="text-[28px] font-semibold tracking-tight">{t.payQr.heading}</h1>
-                <p className="mt-1.5 text-[13.5px] text-[var(--text-secondary)]">
+            <div className="animate-tab-enter mx-auto w-full max-w-[920px] px-3.5 py-5 sm:px-8 sm:py-8">
+              <div className="mb-5 border-b border-[var(--border-main)] pb-4 sm:mb-6 sm:pb-5">
+                <h1 className="text-[22px] font-semibold tracking-tight sm:text-[28px]">{t.payQr.heading}</h1>
+                <p className="mt-1 text-[12.5px] text-[var(--text-secondary)] sm:mt-1.5 sm:text-[13.5px]">
                   {t.payQr.subtitle}
                 </p>
               </div>
@@ -3008,6 +3068,273 @@ export default function ZPayWorkspace() {
             </div>
           )}
         </main>
+
+        {/* Pinned Non-Overlapping Chat Composer (Never covers messages or mobile keyboard!) */}
+        {activeTab === "workspace" && (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(true);
+            }}
+            onDragLeave={() => setIsDraggingFiles(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(false);
+              const dropped = e.dataTransfer.files?.[0];
+              if (dropped) void ingestUploadedFile(dropped);
+            }}
+            className="shrink-0 bg-gradient-to-t from-[var(--bg-app)] via-[var(--bg-app)]/92 to-transparent px-2.5 pt-1.5 pb-2 sm:px-4 sm:pt-2 sm:pb-4"
+          >
+            <div className="mx-auto max-w-[780px]">
+              <div
+                className={`theme-surface rounded-[20px] border bg-[var(--bg-card)]/96 p-2 shadow-[0_6px_24px_-12px_rgba(0,0,0,0.14)] backdrop-blur-md sm:rounded-[24px] sm:p-3 ${
+                  isDraggingFiles
+                    ? "border-[var(--accent-gold)] ring-2 ring-[var(--accent-gold)]/30"
+                    : "border-[var(--border-strong)]"
+                }`}
+              >
+                {attachedFile && (
+                  <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11.5px] sm:mb-2 sm:px-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {attachedFile.imagePreview ? (
+                        <img
+                          src={attachedFile.imagePreview}
+                          alt={attachedFile.name}
+                          className="h-7 w-7 shrink-0 rounded-md object-cover"
+                        />
+                      ) : (
+                        <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-green)]" />
+                      )}
+                      <span className="truncate font-medium">{attachedFile.name}</span>
+                      <span className="hidden font-mono text-[10.5px] text-[var(--text-muted)] sm:inline">
+                        sha256:{attachedFile.sha256Short}…
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => setAttachedFile(null)}
+                      aria-label="Remove attachment"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={chatInput}
+                  onChange={(e) => {
+                    setChatInput(e.target.value);
+                    const el = e.currentTarget;
+                    el.style.height = "auto";
+                    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (settings.sendShortcut === "ctrl_enter") {
+                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        void handleSendMessage();
+                      }
+                    } else if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendMessage();
+                    }
+                  }}
+                  placeholder={t.chat.inputPlaceholder}
+                  className="max-h-[140px] min-h-[38px] w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-snug text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none sm:min-h-[48px] sm:text-[14px] sm:leading-relaxed"
+                />
+
+                <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[var(--border-main)] pt-2 sm:mt-2 sm:pt-2.5">
+                  <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md,.json,.csv,.tsv,.html,.css,.js,.jsx,.ts,.tsx,.py,.sol,.rs,.sql,.log,.png,.jpg,.jpeg,.webp"
+                      onChange={handleFileAttach}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      title={t.workspace.attachFile}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2.5 text-[11.5px] font-medium transition hover:border-[var(--text-primary)]"
+                    >
+                      <Paperclip className="h-3.5 w-3.5" />
+                      <span className="hidden xl:inline">{t.workspace.attachFile}</span>
+                    </button>
+
+                    <select
+                      aria-label={t.workspace.modelLabel}
+                      value={selectedModel}
+                      onChange={(e) => setSelectedModel(e.target.value)}
+                      className="h-8 max-w-[116px] shrink-0 truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-2 py-0 text-[11.5px] leading-8 font-medium outline-none focus:border-[var(--text-primary)] sm:max-w-[155px] sm:px-2.5"
+                    >
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id === "auto"
+                            ? "Auto"
+                            : `${m.label.replace(/\s*\([^)]*\)/g, "")} · ${m.provider}`}
+                        </option>
+                      ))}
+                    </select>
+
+                    {/* 3-Level Reasoning & Prompt Optimizer Pill (Low / Medium / High) */}
+                    <div
+                      role="group"
+                      aria-label="Reasoning level"
+                      title={
+                        locale === "ru"
+                          ? "Уровень рассуждения и улучшения промпта"
+                          : locale === "kz"
+                            ? "Ойлау және промптты жақсарту деңгейі"
+                            : "Reasoning & prompt refinement level"
+                      }
+                      className="inline-flex h-8 shrink-0 items-center rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] p-0.5 text-[10.5px] font-medium"
+                    >
+                      {(
+                        [
+                          {
+                            id: "low" as ReasoningLevel,
+                            label: locale === "ru" ? "Низк" : locale === "kz" ? "Төм" : "Low",
+                          },
+                          {
+                            id: "medium" as ReasoningLevel,
+                            label: locale === "ru" ? "Сред" : locale === "kz" ? "Орт" : "Med",
+                          },
+                          {
+                            id: "high" as ReasoningLevel,
+                            label: locale === "ru" ? "Выс" : locale === "kz" ? "Жоғ" : "High",
+                          },
+                        ]
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() => {
+                            setReasoningLevel(lvl.id);
+                            updateSettings({ reasoningLevel: lvl.id });
+                          }}
+                          className={`rounded-full px-2 py-0.5 transition ${
+                            reasoningLevel === lvl.id
+                              ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseWebSearch((v) => !v);
+                        if (!useWebSearch) setUseAmazonSearch(false);
+                      }}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+                        useWebSearch
+                          ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
+                          : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>{locale === "en" ? "Web" : locale === "ru" ? "Веб" : "Веб"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseAmazonSearch((v) => !v);
+                        if (!useAmazonSearch) setUseWebSearch(false);
+                      }}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+                        useAmazonSearch
+                          ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)] text-[var(--text-primary)]"
+                          : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5" />
+                      <span>Amazon</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSendMessage()}
+                    disabled={sendingChat || (!chatInput.trim() && !attachedFile)}
+                    aria-label={ex.sendAria}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35 sm:h-9 sm:w-9"
+                  >
+                    {sendingChat ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ArrowUp className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2 hidden items-center justify-between px-2 text-[11px] text-[var(--text-muted)] sm:flex">
+                <span>{isPrivateChat ? ex.privateHint : ex.savedHint}</span>
+                <span className="font-mono tabular">
+                  1 ZEC ≈ ${status?.quote.zecUsd.toFixed(2) ?? "—"}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MOBILE BOTTOM NAVIGATION BAR (< 768px) — In-Flow, Zero Overlap! */}
+        <nav
+          aria-label="Mobile navigation"
+          className="theme-surface z-30 shrink-0 border-t border-[var(--border-main)] bg-[var(--bg-card)]/96 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+        >
+          <div className="grid grid-cols-4">
+            {navItems.map(({ key, label, icon: Icon }) => {
+              const active = !browserOpen && activeTab === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => {
+                    setBrowserOpen(false);
+                    setActiveTab(key);
+                  }}
+                  className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10.5px] font-medium transition ${
+                    active ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  <Icon
+                    className={`h-[18px] w-[18px] ${
+                      active ? "text-[var(--accent-gold)]" : "text-[var(--text-muted)]"
+                    }`}
+                  />
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
+            <button
+              onClick={() => setBrowserOpen((v) => !v)}
+              className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10.5px] font-medium transition ${
+                browserOpen ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+              }`}
+            >
+              <PanelRight
+                className={`h-[18px] w-[18px] ${
+                  browserOpen ? "text-[var(--accent-gold)]" : "text-[var(--text-muted)]"
+                }`}
+              />
+              <span className="truncate">
+                {locale === "en" ? "Tools" : locale === "ru" ? "Панель" : "Құралдар"}
+              </span>
+              {studioFiles.length > 0 && (
+                <span className="absolute top-1.5 right-[22%] flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent-gold)] px-1 font-mono text-[9.5px] font-bold text-[var(--accent-gold-fg)]">
+                  {studioFiles.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
       </div>
 
       {/* ===================================================================== */}
@@ -3028,15 +3355,16 @@ export default function ZPayWorkspace() {
         />
       )}
       <div
-        style={{ width: browserOpen ? `${settings.browserWidth}px` : "0px" }}
-        className={`fixed inset-0 z-40 overflow-hidden lg:sticky lg:top-0 lg:z-10 lg:h-screen lg:shrink-0 ${
+        style={{ "--right-pane-w": `${settings.browserWidth}px` } as React.CSSProperties}
+        data-open={browserOpen ? "true" : "false"}
+        className={`right-pane-shell fixed inset-0 z-40 h-[100dvh] overflow-hidden lg:sticky lg:top-0 lg:z-10 lg:h-[100dvh] lg:shrink-0 ${
           draggingPane === "browser"
             ? ""
             : "transition-[width,opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
         } ${
           browserOpen
             ? "visible pointer-events-auto opacity-100 translate-x-0"
-            : "invisible pointer-events-none opacity-0 translate-x-3 lg:translate-x-0"
+            : "invisible pointer-events-none opacity-0 translate-x-4 lg:translate-x-0"
         }`}
       >
         <RightWorkspacePane
@@ -3120,36 +3448,6 @@ export default function ZPayWorkspace() {
       </div>
 
       {/* ===================================================================== */}
-      {/* MOBILE BOTTOM NAVIGATION BAR (< 768px)                                */}
-      {/* ===================================================================== */}
-      <nav
-        aria-label="Mobile navigation"
-        className="theme-surface fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-main)] bg-[var(--bg-card)]/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
-      >
-        <div className="grid grid-cols-3">
-          {navItems.map(({ key, label, icon: Icon }) => {
-            const active = activeTab === key;
-            return (
-              <button
-                key={key}
-                onClick={() => setActiveTab(key)}
-                className={`flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition ${
-                  active ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 ${
-                    active ? "text-[var(--accent-gold)]" : "text-[var(--text-muted)]"
-                  }`}
-                />
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* ===================================================================== */}
       {/* 1-TIME ZCASH CHAT UNLOCK MODAL                                        */}
       {/* ===================================================================== */}
       {showUnlockModal && sessionInvoice && (
@@ -3157,11 +3455,11 @@ export default function ZPayWorkspace() {
           role="dialog"
           aria-modal="true"
           onClick={() => setShowUnlockModal(false)}
-          className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          className="animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-modal-in theme-surface w-full max-w-md rounded-3xl border border-[var(--border-main)] bg-[var(--bg-card)] p-6 shadow-2xl"
+            className="animate-modal-in theme-surface max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-[var(--border-main)] bg-[var(--bg-card)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:p-6"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -3345,11 +3643,11 @@ export default function ZPayWorkspace() {
           role="dialog"
           aria-modal="true"
           onClick={() => setOpenModal(null)}
-          className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          className="animate-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-modal-in theme-surface max-h-[86vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[var(--border-main)] bg-[var(--bg-card)] p-6 shadow-2xl"
+            className="animate-modal-in theme-surface max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[var(--border-main)] bg-[var(--bg-card)] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[86vh] sm:rounded-3xl sm:p-6"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

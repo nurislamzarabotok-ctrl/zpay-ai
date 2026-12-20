@@ -229,12 +229,12 @@ export function StylingModal({
         aria-modal="true"
         aria-label={c.title}
         onClick={(e) => e.stopPropagation()}
-        className={`theme-surface flex h-full w-full max-w-[420px] flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl transition-all duration-200 ease-out ${
+        className={`theme-surface flex h-[100dvh] w-full max-w-[420px] flex-col border-l border-[var(--border-main)] bg-[var(--bg-card)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl transition-all duration-200 ease-out ${
           closing ? "translate-x-8 opacity-0" : "animate-drawer-right translate-x-0 opacity-100"
         }`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border-main)] px-5 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-main)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-gold-soft)] text-[var(--accent-gold)]">
               <Palette className="h-4 w-4" />

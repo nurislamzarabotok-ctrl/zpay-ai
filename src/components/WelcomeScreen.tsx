@@ -209,7 +209,7 @@ export function WelcomeScreen({
       onTouchEnd={handlePointerEnd}
       onMouseDown={handleTouchStart}
       onMouseUp={handlePointerEnd}
-      className={`fixed inset-0 z-50 flex flex-col justify-between px-5 py-6 text-[var(--text-primary)] select-none sm:px-8 sm:py-8 ${
+      className={`fixed inset-0 z-50 flex h-[100dvh] flex-col justify-between overflow-y-auto px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--text-primary)] select-none sm:px-8 sm:py-8 ${
         closing ? "pointer-events-none" : ""
       }`}
     >
@@ -301,7 +301,7 @@ export function WelcomeScreen({
           closing ? "opacity-0" : "opacity-100"
         }`}
       >
-        <div className="mb-6 flex h-24 w-24 items-center justify-center overflow-hidden rounded-[26px] border border-[var(--border-main)] bg-white shadow-sm sm:h-28 sm:w-28">
+        <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-[20px] border border-[var(--border-main)] bg-white shadow-sm sm:mb-6 sm:h-28 sm:w-28 sm:rounded-[26px]">
           <img
             src="/brand/zpay-emblem.png"
             alt="ZPayAI Emblem"
@@ -309,23 +309,23 @@ export function WelcomeScreen({
           />
         </div>
 
-        <span className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-gold)]">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-gold)] sm:text-[11.5px]">
           {activeSlide.tag}
         </span>
 
-        <h1 className="mt-3 text-[34px] font-bold leading-[1.08] tracking-[-0.03em] text-[var(--text-primary)] sm:text-[46px]">
+        <h1 className="mt-2.5 text-[27px] font-bold leading-[1.1] tracking-[-0.03em] text-[var(--text-primary)] sm:mt-3 sm:text-[46px]">
           {activeSlide.title}{" "}
           <span className="font-serif font-normal italic text-[var(--accent-gold)]">
             {activeSlide.accent}
           </span>
         </h1>
 
-        <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[var(--text-secondary)]">
+        <p className="mt-3 max-w-md text-[14px] leading-relaxed text-[var(--text-secondary)] sm:mt-4 sm:text-[15px]">
           {activeSlide.body}
         </p>
 
         {/* Slide Dots */}
-        <div className="mt-7 flex items-center gap-2">
+        <div className="mt-5 flex items-center gap-2 sm:mt-7">
           {t.slides.map((s, idx) => (
             <button
               key={s.tag}

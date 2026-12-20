@@ -342,25 +342,25 @@ export function ArtifactStudioPane({
       />
 
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-main)] px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-main)] px-3 py-2 sm:flex-wrap sm:px-3.5 sm:py-2.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
           >
             <Upload className="h-3 w-3 text-[var(--accent-gold)]" />
             {c.uploadFile}
           </button>
           <button
             onClick={() => folderInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+            className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)] sm:inline-flex"
           >
             <FolderUp className="h-3 w-3 text-[var(--accent-gold)]" />
             {c.uploadFolder}
           </button>
           <button
             onClick={handleCreateBlankFile}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3 w-3" />
             {c.newFile}
@@ -370,7 +370,7 @@ export function ArtifactStudioPane({
         {files.length > 0 && (
           <button
             onClick={() => void downloadArtifactsAsZip(files)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3 py-1 text-[11.5px] font-semibold text-[var(--btn-primary-fg)]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3 py-1 text-[11.5px] font-semibold text-[var(--btn-primary-fg)]"
           >
             <Package className="h-3.5 w-3.5" />
             {c.downloadZip} ({files.length})
@@ -413,7 +413,7 @@ export function ArtifactStudioPane({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* Collapsible Compact File Tree */}
-          <div className="max-h-[175px] shrink-0 overflow-y-auto border-b border-[var(--border-main)] bg-[var(--bg-subtle)]/35 px-2.5 py-2">
+          <div className="max-h-[110px] shrink-0 overflow-y-auto border-b border-[var(--border-main)] bg-[var(--bg-subtle)]/35 px-2.5 py-1.5 sm:max-h-[175px] sm:py-2">
             <div className="mb-1 flex items-center justify-between px-2 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               <span>{c.title}</span>
               <span>

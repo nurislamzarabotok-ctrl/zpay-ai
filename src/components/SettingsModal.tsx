@@ -547,7 +547,7 @@ export function SettingsModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm transition-opacity duration-200 sm:p-6 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-0 backdrop-blur-sm transition-opacity duration-200 sm:p-6 ${
         closing ? "opacity-0" : "animate-backdrop opacity-100"
       }`}
       onClick={requestClose}
@@ -557,13 +557,28 @@ export function SettingsModal({
         aria-modal="true"
         aria-label={c.title}
         onClick={(e) => e.stopPropagation()}
-        className={`theme-surface flex h-[86vh] max-h-[720px] w-full max-w-[860px] flex-col overflow-hidden rounded-3xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-2xl transition-all duration-200 ease-out md:flex-row ${
+        className={`theme-surface flex h-[100dvh] w-full max-w-[860px] flex-col overflow-hidden rounded-none border-[var(--border-main)] bg-[var(--bg-card)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl transition-all duration-200 ease-out sm:h-[86vh] sm:max-h-[720px] sm:rounded-3xl sm:border sm:pt-0 sm:pb-0 md:flex-row ${
           closing ? "scale-95 opacity-0" : "animate-modal-in scale-100 opacity-100"
         }`}
       >
+        {/* Mobile Sticky Top Bar inside Settings */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-main)] bg-[var(--bg-sidebar)] px-4 py-3 md:hidden">
+          <div className="flex items-center gap-2">
+            <SettingsIcon className="h-4 w-4 text-[var(--accent-gold)]" />
+            <span className="text-[15px] font-semibold text-[var(--text-primary)]">{c.title}</span>
+          </div>
+          <button
+            onClick={requestClose}
+            aria-label="Close"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
         {/* LEFT SETTINGS NAVIGATION (Antigravity Style) */}
         <div className="flex shrink-0 flex-col border-b border-[var(--border-main)] bg-[var(--bg-sidebar)] md:w-[240px] md:border-r md:border-b-0">
-          <div className="p-3.5">
+          <div className="hidden p-3.5 md:block">
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
@@ -576,7 +591,7 @@ export function SettingsModal({
             </div>
           </div>
 
-          <nav className="flex flex-row gap-1 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:overflow-y-auto md:pb-4">
+          <nav className="no-scrollbar flex flex-row gap-1 overflow-x-auto px-3 py-2 md:flex-1 md:flex-col md:overflow-y-auto md:pt-0 md:pb-4">
             <div className="hidden px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-[var(--text-muted)] md:block">
               {c.groupPrefs}
             </div>
@@ -655,10 +670,10 @@ export function SettingsModal({
         </div>
 
         {/* RIGHT SETTINGS DETAIL PANE */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-[var(--border-main)] px-6 py-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-main)] px-4 py-3 md:px-6 md:py-4">
             <div>
-              <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)] md:text-[18px]">
                 {section === "general" && c.generalTitle}
                 {section === "models" && c.modelsTitle}
                 {section === "privacy" && c.privacyTitle}
@@ -676,7 +691,7 @@ export function SettingsModal({
             <button
               onClick={requestClose}
               aria-label="Close"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] md:flex"
             >
               <X className="h-4 w-4" />
             </button>

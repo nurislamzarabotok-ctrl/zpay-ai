@@ -267,13 +267,10 @@ export function RightWorkspacePane(props: RightWorkspacePaneProps) {
   };
 
   return (
-    <div
-      style={{ width: `${widthPx}px` }}
-      className="theme-surface flex h-screen max-w-full flex-col border-l border-[var(--border-main)] bg-[var(--bg-sidebar)]/95 backdrop-blur-md"
-    >
+    <div className="theme-surface flex h-full w-full max-w-full flex-col border-l border-[var(--border-main)] bg-[var(--bg-sidebar)]/98 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:bg-[var(--bg-sidebar)]/95 lg:pt-0 lg:pb-0">
       {/* ANTIGRAVITY-STYLE MULTI-TAB STRIP */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-main)] px-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-main)] px-2 sm:px-2.5">
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab?.id;
             return (

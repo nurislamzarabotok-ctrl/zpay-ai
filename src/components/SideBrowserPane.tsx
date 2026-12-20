@@ -466,8 +466,8 @@ export function SideBrowserPane({
         </form>
 
         {/* Engine Switcher + Reader/Web Mode */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-          <div className="inline-flex flex-wrap rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[10.5px]">
+        <div className="no-scrollbar mt-2 flex items-center justify-between gap-1.5 overflow-x-auto">
+          <div className="inline-flex shrink-0 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[10.5px]">
             {(
               [
                 { id: "duckduckgo", label: c.engineDdg },
