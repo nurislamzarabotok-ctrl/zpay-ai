@@ -32,8 +32,8 @@ export const OVERPAY_MODELS: readonly OverpayModelSpec[] = [
   },
   // Direct High-Limit Google Gemini (65K output tokens!)
   {
-    id: "direct:gemini-2.5-flash",
-    label: "Gemini 2.5 Flash (65K · Direct Turbo)",
+    id: "direct:gemini-3.5-flash-lite",
+    label: "Gemini 3.5 Flash Lite (65K · Direct Turbo)",
     provider: "Google Direct",
     engine: "gemini",
     estCentsPerCall: 0,
@@ -41,8 +41,8 @@ export const OVERPAY_MODELS: readonly OverpayModelSpec[] = [
     authCents: 0,
   },
   {
-    id: "direct:gemini-2.5-pro",
-    label: "Gemini 2.5 Pro (65K · Deep Coding)",
+    id: "direct:gemini-3.5-flash",
+    label: "Gemini 3.5 Flash (65K · Deep Coding)",
     provider: "Google Direct",
     engine: "gemini",
     estCentsPerCall: 0,

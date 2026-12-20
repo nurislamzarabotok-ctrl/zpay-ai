@@ -195,8 +195,8 @@ const LOCALES: Locale[] = ["en", "ru", "kz"];
 
 const FALLBACK_MODELS: OverpayModel[] = [
   { id: "auto", label: "Auto (Overpay + 65K Failover)", provider: "ZPayAI", estCentsPerCall: 1 },
-  { id: "direct:gemini-2.5-flash", label: "Gemini 2.5 Flash (65K Turbo)", provider: "Google Direct", estCentsPerCall: 0 },
-  { id: "direct:gemini-2.5-pro", label: "Gemini 2.5 Pro (65K Coding)", provider: "Google Direct", estCentsPerCall: 0 },
+  { id: "direct:gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (65K Turbo)", provider: "Google Direct", estCentsPerCall: 0 },
+  { id: "direct:gemini-3.5-flash", label: "Gemini 3.5 Flash (65K Coding)", provider: "Google Direct", estCentsPerCall: 0 },
   { id: "or:openrouter/free", label: "OpenRouter Auto (Free Smart Router)", provider: "OpenRouter", estCentsPerCall: 0 },
   { id: "or:z-ai/glm-5.3:free", label: "GLM 5.3 (1M Ctx · Free)", provider: "OpenRouter", estCentsPerCall: 0 },
   { id: "or:nvidia/nemotron-3.5-lightning:free", label: "Nemotron 3.5 Lightning (Free)", provider: "OpenRouter", estCentsPerCall: 0 },

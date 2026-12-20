@@ -29,56 +29,64 @@ export function isOpenRouterConfigured(byok?: DirectProviderKeys): boolean {
 }
 
 /**
- * Direct Google Gemini API (v1beta) — supports up to 65,536 output tokens in one shot!
- * Sends API key strictly in x-goog-api-key header (never in URL query params).
+ * Discovers a currently active Gemini model from the user's own API key if static slugs ever rotate.
  */
-export async function executeGeminiDirect(args: {
-  modelId: string; // e.g. "gemini-2.5-flash" or "gemini-2.5-pro"
+async function discoverLiveGeminiModel(apiKey: string): Promise<string | null> {
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": apiKey },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const supported = (j.models || [])
+      .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, ""))
+      .filter((n) => /^gemini-/i.test(n) && !/embedding|tts|image|vision|audio|live/i.test(n));
+    const preferred =
+      supported.find((n) => /3\.5-flash-lite/i.test(n)) ||
+      supported.find((n) => /3\.5-flash/i.test(n)) ||
+      supported.find((n) => /flash-lite/i.test(n)) ||
+      supported.find((n) => /flash/i.test(n)) ||
+      supported[0];
+    return preferred || null;
+  } catch {
+    return null;
+  }
+}
+
+async function callSingleGeminiModel(args: {
+  apiKey: string;
+  modelName: string;
   systemPrompt: string;
   messages: ChatTurnMessage[];
   reasoningLevel: "low" | "medium" | "high";
-  maxOutputTokens?: number;
-  byok?: DirectProviderKeys;
-  timeoutMs?: number;
+  maxOutputTokens: number;
+  timeoutMs: number;
 }): Promise<OverpayOrderResult> {
-  const apiKey = resolveGeminiApiKey(args.byok);
-  if (!apiKey) {
-    throw new OverpayApiError(
-      "GEMINI_API_KEY is not set. Add it in .env.local or Settings → Models (BYOK) to use Direct Gemini 65K Turbo.",
-      400,
-      "missing_gemini_key"
-    );
-  }
-
-  const cleanModel = args.modelId.replace(/^direct:/, "").trim() || "gemini-2.5-flash";
-  const maxOutputTokens = Math.min(65536, Math.max(2048, args.maxOutputTokens ?? 32768));
-  const thinkingBudget =
-    args.reasoningLevel === "low" ? 0 : args.reasoningLevel === "high" ? 4096 : 1024;
-
   const contents = args.messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }],
   }));
 
   const generationConfig: Record<string, unknown> = {
-    maxOutputTokens,
+    maxOutputTokens: args.maxOutputTokens,
     temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
   };
-  if (cleanModel.includes("2.5")) {
-    generationConfig.thinkingConfig = { thinkingBudget };
-  }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(8_000, args.timeoutMs ?? 55_000));
+  const timer = setTimeout(() => controller.abort(), Math.max(8_000, args.timeoutMs));
 
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(args.modelName)}:generateContent`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
+          "x-goog-api-key": args.apiKey,
         },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: args.systemPrompt }] },
@@ -103,14 +111,23 @@ export async function executeGeminiDirect(args: {
       const msg =
         (typeof errObj?.message === "string" && errObj.message) ||
         `Gemini API error (${res.status})`;
-      throw new OverpayApiError(msg, res.status, "gemini_api_error");
+      const isDeprecatedOrMissing =
+        res.status === 404 ||
+        /no longer available|not found|not supported|deprecated/i.test(msg);
+      throw new OverpayApiError(
+        msg,
+        res.status,
+        isDeprecatedOrMissing ? "gemini_model_unavailable" : "gemini_api_error"
+      );
     }
 
     const candidates = Array.isArray(parsed.candidates)
       ? (parsed.candidates as Array<Record<string, unknown>>)
       : [];
     const first = candidates[0];
-    const content = first?.content as { parts?: Array<{ text?: string; thought?: boolean }> } | undefined;
+    const content = first?.content as
+      | { parts?: Array<{ text?: string; thought?: boolean }> }
+      | undefined;
     const outputText = (content?.parts || [])
       .filter((p) => !p.thought && typeof p.text === "string")
       .map((p) => p.text)
@@ -126,7 +143,7 @@ export async function executeGeminiDirect(args: {
     const orderId = `gem_${Date.now().toString(36)}`;
     const step: AgentStepTrace = {
       step: 1,
-      name: `Google Gemini Direct (${cleanModel} · 65K)`,
+      name: `Google Gemini Direct (${args.modelName} · 65K)`,
       listingId: "direct-gemini",
       orderId,
       costCents: 0,
@@ -137,7 +154,7 @@ export async function executeGeminiDirect(args: {
       orderId,
       fulfillmentStatus: "delivered",
       output: outputText,
-      model: `google/${cleanModel} (Direct 65K)`,
+      model: `google/${args.modelName} (Direct 65K)`,
       usage: {
         ...usageMeta,
         finish_reason: finishReason === "max_tokens" ? "length" : finishReason,
@@ -165,10 +182,82 @@ export async function executeGeminiDirect(args: {
 }
 
 /**
- * Direct OpenRouter Gateway — 1 API key gives access to 100+ models (including free high-limit coders).
+ * Direct Google Gemini API (v1beta) — supports up to 65,536 output tokens in one shot!
+ * Automatically falls back across Gemini 3.5 Flash Lite / Flash / dynamic live model discovery
+ * so retired model names NEVER break user sessions.
+ */
+export async function executeGeminiDirect(args: {
+  modelId: string; // e.g. "direct:gemini-3.5-flash-lite" or "direct:gemini-3.5-flash"
+  systemPrompt: string;
+  messages: ChatTurnMessage[];
+  reasoningLevel: "low" | "medium" | "high";
+  maxOutputTokens?: number;
+  byok?: DirectProviderKeys;
+  timeoutMs?: number;
+}): Promise<OverpayOrderResult> {
+  const apiKey = resolveGeminiApiKey(args.byok);
+  if (!apiKey) {
+    throw new OverpayApiError(
+      "GEMINI_API_KEY is not set. Add it in .env.local or Settings → Models (BYOK) to use Direct Gemini 65K Turbo.",
+      400,
+      "missing_gemini_key"
+    );
+  }
+
+  const requested = args.modelId.replace(/^direct:/, "").trim() || "gemini-3.5-flash-lite";
+  const maxOutputTokens = Math.min(65536, Math.max(2048, args.maxOutputTokens ?? 32768));
+  const candidates = [
+    requested,
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3-flash-lite",
+  ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+
+  let lastErr: unknown = null;
+  for (const modelName of candidates) {
+    try {
+      return await callSingleGeminiModel({
+        apiKey,
+        modelName,
+        systemPrompt: args.systemPrompt,
+        messages: args.messages,
+        reasoningLevel: args.reasoningLevel,
+        maxOutputTokens,
+        timeoutMs: args.timeoutMs ?? 55_000,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof OverpayApiError && err.code === "gemini_model_unavailable") {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  // Final dynamic self-healing discovery from Google's own /v1beta/models list
+  const discovered = await discoverLiveGeminiModel(apiKey);
+  if (discovered && !candidates.includes(discovered)) {
+    return callSingleGeminiModel({
+      apiKey,
+      modelName: discovered,
+      systemPrompt: args.systemPrompt,
+      messages: args.messages,
+      reasoningLevel: args.reasoningLevel,
+      maxOutputTokens,
+      timeoutMs: args.timeoutMs ?? 45_000,
+    });
+  }
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new OverpayApiError("No available Gemini model could serve this request.", 502, "gemini_api_error");
+}
+
+/**
+ * Direct OpenRouter Gateway — 1 API key gives access to 100+ models (including free high-limit models).
  */
 export async function executeOpenRouterDirect(args: {
-  modelId: string; // e.g. "or:qwen/qwen3-coder:free" or "or:openrouter/free"
+  modelId: string; // e.g. "or:openrouter/free", "or:z-ai/glm-5.3:free"
   systemPrompt: string;
   messages: ChatTurnMessage[];
   maxOutputTokens?: number;

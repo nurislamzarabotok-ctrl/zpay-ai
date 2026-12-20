@@ -33,7 +33,8 @@ describe("System Security Guards", () => {
   it("whitelists approved Overpay & Direct Turbo models and rejects arbitrary model strings", () => {
     expect(isAllowedModel("~anthropic/claude-haiku-latest")).toBe(true);
     expect(isAllowedModel("~openai/gpt-mini-latest")).toBe(true);
-    expect(isAllowedModel("direct:gemini-2.5-flash")).toBe(true);
+    expect(isAllowedModel("direct:gemini-3.5-flash-lite")).toBe(true);
+    expect(isAllowedModel("direct:gemini-3.5-flash")).toBe(true);
     expect(isAllowedModel("or:openrouter/free")).toBe(true);
     expect(isAllowedModel("or:z-ai/glm-5.3:free")).toBe(true);
     expect(isAllowedModel("~x-ai/grok-latest")).toBe(true);

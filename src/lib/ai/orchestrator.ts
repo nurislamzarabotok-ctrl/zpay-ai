@@ -744,18 +744,24 @@ export async function orchestratePrivateChat(
         messages: enrichedMessages,
       });
     } catch (overpayErr) {
+      let failoverRes: OverpayOrderResult | null = null;
       if (hasGemini && deadlineMs - Date.now() >= 15_000) {
-        mainRes = await executeGeminiDirect({
-          modelId: "direct:gemini-2.5-flash",
-          systemPrompt,
-          messages: enrichedMessages,
-          reasoningLevel: input.reasoningLevel,
-          maxOutputTokens: heavyTask ? 65536 : 16384,
-          byok: input.byok,
-          timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
-        });
-      } else if (hasOpenRouter && deadlineMs - Date.now() >= 15_000) {
-        mainRes = await executeOpenRouterDirect({
+        try {
+          failoverRes = await executeGeminiDirect({
+            modelId: "direct:gemini-3.5-flash-lite",
+            systemPrompt,
+            messages: enrichedMessages,
+            reasoningLevel: input.reasoningLevel,
+            maxOutputTokens: heavyTask ? 65536 : 16384,
+            byok: input.byok,
+            timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
+          });
+        } catch {
+          failoverRes = null;
+        }
+      }
+      if (!failoverRes && hasOpenRouter && deadlineMs - Date.now() >= 15_000) {
+        failoverRes = await executeOpenRouterDirect({
           modelId: "or:openrouter/free",
           systemPrompt,
           messages: enrichedMessages,
@@ -763,13 +769,16 @@ export async function orchestratePrivateChat(
           byok: input.byok,
           timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 1_500),
         });
+      }
+      if (failoverRes) {
+        mainRes = failoverRes;
       } else {
         throw overpayErr;
       }
     }
   } else if (hasGemini) {
     mainRes = await executeGeminiDirect({
-      modelId: "direct:gemini-2.5-flash",
+      modelId: "direct:gemini-3.5-flash-lite",
       systemPrompt,
       messages: enrichedMessages,
       reasoningLevel: input.reasoningLevel,
