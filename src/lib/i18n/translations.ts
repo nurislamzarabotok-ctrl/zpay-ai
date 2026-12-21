@@ -1,4 +1,44 @@
-export type Locale = "en" | "ru" | "kz";
+import { WORLD_TRANSLATIONS } from "./worldLocales";
+
+export type Locale = "en" | "ru" | "kz" | "es" | "zh" | "de" | "fr" | "tr";
+
+export interface LocaleOption {
+  code: Locale;
+  shortCode: string;
+  nativeName: string;
+  englishName: string;
+}
+
+export const SUPPORTED_LOCALES: LocaleOption[] = [
+  { code: "en", shortCode: "EN", nativeName: "English", englishName: "English" },
+  { code: "ru", shortCode: "RU", nativeName: "Русский", englishName: "Russian" },
+  { code: "kz", shortCode: "KZ", nativeName: "Қазақша", englishName: "Kazakh" },
+  { code: "es", shortCode: "ES", nativeName: "Español", englishName: "Spanish" },
+  { code: "zh", shortCode: "ZH", nativeName: "中文", englishName: "Chinese" },
+  { code: "de", shortCode: "DE", nativeName: "Deutsch", englishName: "German" },
+  { code: "fr", shortCode: "FR", nativeName: "Français", englishName: "French" },
+  { code: "tr", shortCode: "TR", nativeName: "Türkçe", englishName: "Turkish" },
+];
+
+export function isSupportedLocale(value: unknown): value is Locale {
+  return (
+    value === "en" ||
+    value === "ru" ||
+    value === "kz" ||
+    value === "es" ||
+    value === "zh" ||
+    value === "de" ||
+    value === "fr" ||
+    value === "tr"
+  );
+}
+
+export function pickLocale<T>(
+  map: Partial<Record<Locale, T>> & { en: T },
+  locale: Locale
+): T {
+  return map[locale] ?? map.en;
+}
 
 export interface LocalizedService {
   title: string;
@@ -1054,4 +1094,5 @@ export const TRANSLATIONS: Record<Locale, FullTranslations> = {
       },
     },
   },
+  ...WORLD_TRANSLATIONS,
 };

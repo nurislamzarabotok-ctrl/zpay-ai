@@ -52,7 +52,7 @@ export interface OrchestratorInput {
   requestedModel: string;
   reasoningLevel: ReasoningLevel;
   mode: string;
-  locale: "en" | "ru" | "kz";
+  locale: "en" | "ru" | "kz" | "es" | "zh" | "de" | "fr" | "tr";
   useAmazonSearch: boolean;
   useWebSearch: boolean;
   useFileGenerator: boolean;

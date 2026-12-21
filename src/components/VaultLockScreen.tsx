@@ -45,6 +45,46 @@ const LOCK_COPY: Record<
     wrongPass: "Құпиясөз қате. Қайта көріңіз.",
     resetLink: "Құпиясөзді ұмыттыңыз ба? Сейфті тазалап қайта бастау",
   },
+  es: {
+    title: "Bóveda de ZPayAI bloqueada",
+    subtitle: "Introduce tu contraseña local para descifrar tus chats guardados (AES-256-GCM).",
+    placeholder: "Contraseña local",
+    unlockBtn: "Desbloquear ZPayAI",
+    wrongPass: "Contraseña incorrecta. Inténtalo de nuevo.",
+    resetLink: "¿Olvidaste la contraseña? Restablecer bóveda local",
+  },
+  zh: {
+    title: "ZPayAI 本地保险库已锁定",
+    subtitle: "请输入本地密码以解密已保存的对话（AES-256-GCM · 仅限本设备）。",
+    placeholder: "本地保险库密码",
+    unlockBtn: "解锁 ZPayAI",
+    wrongPass: "密码错误，请重试。",
+    resetLink: "忘记密码？重置本地保险库并重新开始",
+  },
+  de: {
+    title: "ZPayAI-Tresor gesperrt",
+    subtitle: "Gib dein lokales Passwort ein, um gespeicherte Chats zu entschlüsseln (AES-256-GCM).",
+    placeholder: "Lokales Tresor-Passwort",
+    unlockBtn: "ZPayAI entsperren",
+    wrongPass: "Falsches Passwort. Bitte erneut versuchen.",
+    resetLink: "Passwort vergessen? Lokalen Tresor zurücksetzen",
+  },
+  fr: {
+    title: "Coffre ZPayAI verrouillé",
+    subtitle: "Saisissez votre mot de passe local pour déchiffrer vos chats enregistrés (AES-256-GCM).",
+    placeholder: "Mot de passe du coffre",
+    unlockBtn: "Déverrouiller ZPayAI",
+    wrongPass: "Mot de passe incorrect. Réessayez.",
+    resetLink: "Mot de passe oublié ? Réinitialiser le coffre local",
+  },
+  tr: {
+    title: "ZPayAI Kasası Kilitli",
+    subtitle: "Kayıtlı sohbetlerin şifresini çözmek için yerel parolanızı girin (AES-256-GCM).",
+    placeholder: "Yerel kasa parolası",
+    unlockBtn: "ZPayAI Kilidini Aç",
+    wrongPass: "Yanlış parola. Tekrar deneyin.",
+    resetLink: "Parolayı unuttunuz mu? Yerel kasayı sıfırla",
+  },
 };
 
 export function VaultLockScreen({ locale, onUnlock, onResetVault }: VaultLockScreenProps) {

@@ -19,7 +19,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Locale } from "@/lib/i18n/translations";
+import { Locale, pickLocale, SUPPORTED_LOCALES } from "@/lib/i18n/translations";
 import {
   ConversationStepsMode,
   DefaultChatPrivacy,
@@ -48,6 +48,7 @@ interface SettingsModalProps {
   vaultEnabled: boolean;
   savedChatCount: number;
   onUpdateSettings: (patch: Partial<ZPaySettings>) => void;
+  onChangeLocale: (loc: Locale) => void;
   onResetSettings: () => void;
   onOpenStyling: () => void;
   onSetVaultPassword: (password: string) => Promise<void>;
@@ -58,99 +59,98 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const SETTINGS_COPY: Record<
-  Locale,
-  {
-    title: string;
-    searchPlaceholder: string;
-    groupPrefs: string;
-    groupAgent: string;
-    navGeneral: string;
-    navStyling: string;
-    navShortcuts: string;
-    navModels: string;
-    navPrivacy: string;
-    navBrowser: string;
-    resetAll: string;
+interface SettingsCopy {
+  title: string;
+  searchPlaceholder: string;
+  groupPrefs: string;
+  groupAgent: string;
+  navGeneral: string;
+  navStyling: string;
+  navShortcuts: string;
+  navModels: string;
+  navPrivacy: string;
+  navBrowser: string;
+  resetAll: string;
 
-    // General
-    generalTitle: string;
-    generalDesc: string;
-    layoutHeading: string;
-    layoutStandardTitle: string;
-    layoutStandardDesc: string;
-    layoutProTitle: string;
-    layoutProDesc: string;
-    inputBoxHeading: string;
-    sendKeyLabel: string;
-    sendKeyDesc: string;
-    autoFocusLabel: string;
-    autoFocusDesc: string;
-    chatHeading: string;
-    stepsLabel: string;
-    stepsDesc: string;
-    stepsDefault: string;
-    stepsVerbose: string;
-    defaultPrivacyLabel: string;
-    defaultPrivacyDesc: string;
-    privacyRam: string;
-    privacySaved: string;
+  // General
+  generalTitle: string;
+  generalDesc: string;
+  layoutHeading: string;
+  layoutStandardTitle: string;
+  layoutStandardDesc: string;
+  layoutProTitle: string;
+  layoutProDesc: string;
+  inputBoxHeading: string;
+  sendKeyLabel: string;
+  sendKeyDesc: string;
+  autoFocusLabel: string;
+  autoFocusDesc: string;
+  chatHeading: string;
+  stepsLabel: string;
+  stepsDesc: string;
+  stepsDefault: string;
+  stepsVerbose: string;
+  defaultPrivacyLabel: string;
+  defaultPrivacyDesc: string;
+  privacyRam: string;
+  privacySaved: string;
 
-    // Models & Usage
-    modelsTitle: string;
-    modelsDesc: string;
-    balanceCardLabel: string;
-    defaultModelLabel: string;
-    defaultModelDesc: string;
-    sessionCapLabel: string;
-    sessionCapDesc: string;
-    defaultRailLabel: string;
-    defaultRailDesc: string;
-    railTestnet: string;
-    railLive: string;
-    autoAmazonLabel: string;
-    autoAmazonDesc: string;
+  // Models & Usage
+  modelsTitle: string;
+  modelsDesc: string;
+  balanceCardLabel: string;
+  defaultModelLabel: string;
+  defaultModelDesc: string;
+  sessionCapLabel: string;
+  sessionCapDesc: string;
+  defaultRailLabel: string;
+  defaultRailDesc: string;
+  railTestnet: string;
+  railLive: string;
+  autoAmazonLabel: string;
+  autoAmazonDesc: string;
 
-    // Privacy & Vault
-    privacyTitle: string;
-    privacyDesc: string;
-    vaultCardTitle: string;
-    vaultCardDesc: string;
-    vaultActive: string;
-    vaultOff: string;
-    newPassPlaceholder: string;
-    confirmPassPlaceholder: string;
-    passMinErr: string;
-    passMismatchErr: string;
-    enableLock: string;
-    lockNow: string;
-    disableLock: string;
-    dataHeading: string;
-    exportChats: string;
-    eraseAll: string;
-    eraseDone: string;
+  // Privacy & Vault
+  privacyTitle: string;
+  privacyDesc: string;
+  vaultCardTitle: string;
+  vaultCardDesc: string;
+  vaultActive: string;
+  vaultOff: string;
+  newPassPlaceholder: string;
+  confirmPassPlaceholder: string;
+  passMinErr: string;
+  passMismatchErr: string;
+  enableLock: string;
+  lockNow: string;
+  disableLock: string;
+  dataHeading: string;
+  exportChats: string;
+  eraseAll: string;
+  eraseDone: string;
 
-    // Browser
-    browserTitle: string;
-    browserDesc: string;
-    searchEngineLabel: string;
-    searchEngineDesc: string;
-    defaultViewLabel: string;
-    defaultViewDesc: string;
-    viewReader: string;
-    viewFrame: string;
-    sidebarWidthLabel: string;
-    browserWidthLabel: string;
-    resetWidths: string;
+  // Browser
+  browserTitle: string;
+  browserDesc: string;
+  searchEngineLabel: string;
+  searchEngineDesc: string;
+  defaultViewLabel: string;
+  defaultViewDesc: string;
+  viewReader: string;
+  viewFrame: string;
+  sidebarWidthLabel: string;
+  browserWidthLabel: string;
+  resetWidths: string;
 
-    // Shortcuts
-    shortcutsTitle: string;
-    shortcutsDesc: string;
-    enableShortcutsLabel: string;
-    enableShortcutsDesc: string;
-    shortcutsList: Array<{ keys: string; action: string }>;
-  }
-> = {
+  // Shortcuts
+  shortcutsTitle: string;
+  shortcutsDesc: string;
+  enableShortcutsLabel: string;
+  enableShortcutsDesc: string;
+  shortcutsList: Array<{ keys: string; action: string }>;
+}
+
+const SETTINGS_COPY: Record<Locale, SettingsCopy> = {
   en: {
     title: "Settings",
     searchPlaceholder: "Search settings...",
@@ -427,6 +427,441 @@ const SETTINGS_COPY: Record<
       { keys: "Esc", action: "Ашық терезені жабу" },
     ],
   },
+  es: {
+    title: "Ajustes",
+    searchPlaceholder: "Buscar ajustes...",
+    groupPrefs: "PREFERENCIAS",
+    groupAgent: "AGENTE Y PRIVACIDAD",
+    navGeneral: "General",
+    navStyling: "Estudio de estilo",
+    navShortcuts: "Atajos de teclado",
+    navModels: "Modelos y uso",
+    navPrivacy: "Privacidad y bóveda",
+    navBrowser: "Navegador privado",
+    resetAll: "Restablecer todo",
+    generalTitle: "General",
+    generalDesc: "Configura el idioma, la vista del espacio de trabajo y el comportamiento del chat.",
+    layoutHeading: "Diseño de interfaz",
+    layoutStandardTitle: "Espacio estándar",
+    layoutStandardDesc: "Interfaz limpia para chat privado, investigación y tareas diarias.",
+    layoutProTitle: "Pro y herramientas Zcash",
+    layoutProDesc: "Vista completa con trazas detalladas del agente, metadatos ZIP-321 y métricas.",
+    inputBoxHeading: "Campo de entrada",
+    sendKeyLabel: "Enviar mensaje",
+    sendKeyDesc: "Elige qué tecla envía el mensaje en el chat.",
+    autoFocusLabel: "Enfoque automático",
+    autoFocusDesc: "Coloca el cursor en el cuadro de texto al iniciar un nuevo chat.",
+    chatHeading: "Conversación",
+    stepsLabel: "Detalle de pasos",
+    stepsDesc: "Nivel de detalle técnico mostrado bajo las respuestas de la IA.",
+    stepsDefault: "Normal",
+    stepsVerbose: "Detallado",
+    defaultPrivacyLabel: "Modo de chat predeterminado",
+    defaultPrivacyDesc: "Inicia nuevos chats solo en RAM o guárdalos localmente en el dispositivo.",
+    privacyRam: "Privado (RAM)",
+    privacySaved: "Guardado local",
+    modelsTitle: "Modelos y uso",
+    modelsDesc: "Elige tu modelo predeterminado, límites de sesión y red Zcash.",
+    balanceCardLabel: "Saldo Overpay Core",
+    defaultModelLabel: "Modelo de IA predeterminado",
+    defaultModelDesc: "Modelo preseleccionado al abrir un chat nuevo.",
+    sessionCapLabel: "Límite automático de sesión",
+    sessionCapDesc: "Tope máximo de gasto en Overpay por cada sesión desbloqueada.",
+    defaultRailLabel: "Red Zcash predeterminada",
+    defaultRailDesc: "Usa el sandbox Testnet TAZ o recargas reales de ZEC en Overpay.",
+    railTestnet: "Testnet (TAZ)",
+    railLive: "ZEC real ($1+)",
+    autoAmazonLabel: "Activar Amazon por defecto",
+    autoAmazonDesc: "Inicia nuevos chats con el buscador privado de Amazon ($0.03) activo.",
+    privacyTitle: "Privacidad y bóveda local",
+    privacyDesc: "Sin cuentas en servidor. Protege tus chats locales con cifrado AES-256-GCM.",
+    vaultCardTitle: "Contraseña de bóveda local (AES-256-GCM)",
+    vaultCardDesc: "Cifra tus chats guardados en este dispositivo con WebCrypto PBKDF2.",
+    vaultActive: "Bloqueo AES-256 activo",
+    vaultOff: "Sin contraseña",
+    newPassPlaceholder: "Crear contraseña (mín. 4 caracteres)",
+    confirmPassPlaceholder: "Confirmar contraseña",
+    passMinErr: "La contraseña debe tener al menos 4 caracteres.",
+    passMismatchErr: "Las contraseñas no coinciden.",
+    enableLock: "Activar bloqueo",
+    lockNow: "Bloquear ahora",
+    disableLock: "Quitar contraseña",
+    dataHeading: "Datos locales",
+    exportChats: "Exportar chats (.json)",
+    eraseAll: "Borrar todos los chats y bóveda",
+    eraseDone: "Borrado",
+    browserTitle: "Navegador privado",
+    browserDesc: "Configura buscador sin rastreo, modo lector y tamaños de paneles.",
+    searchEngineLabel: "Buscador privado",
+    searchEngineDesc: "Se usa al escribir palabras clave en la barra del navegador.",
+    defaultViewLabel: "Vista de página predeterminada",
+    defaultViewDesc: "El modo Lector elimina rastreadores; el marco web carga el sitio directo.",
+    viewReader: "Lector privado",
+    viewFrame: "Marco web",
+    sidebarWidthLabel: "Ancho de barra lateral",
+    browserWidthLabel: "Ancho del panel navegador",
+    resetWidths: "Restablecer anchos",
+    shortcutsTitle: "Atajos de teclado",
+    shortcutsDesc: "Navega por ZPayAI al instante desde el teclado.",
+    enableShortcutsLabel: "Activar atajos de teclado",
+    enableShortcutsDesc: "Permite accesos rápidos globales en el espacio de trabajo.",
+    shortcutsList: [
+      { keys: "Ctrl + K", action: "Iniciar un chat nuevo" },
+      { keys: "Ctrl + B", action: "Mostrar u ocultar barra lateral" },
+      { keys: "Ctrl + Shift + B", action: "Abrir o cerrar navegador privado" },
+      { keys: "Ctrl + Shift + S", action: "Abrir Estudio de estilo" },
+      { keys: "Ctrl + ,", action: "Abrir Ajustes" },
+      { keys: "Esc", action: "Cerrar ventana activa" },
+    ],
+  },
+  zh: {
+    title: "设置",
+    searchPlaceholder: "搜索设置...",
+    groupPrefs: "偏好设置",
+    groupAgent: "智能体与隐私",
+    navGeneral: "常规",
+    navStyling: "视觉风格",
+    navShortcuts: "快捷键",
+    navModels: "模型与额度",
+    navPrivacy: "隐私与保险库",
+    navBrowser: "隐私浏览器",
+    resetAll: "全部重置",
+    generalTitle: "常规",
+    generalDesc: "配置界面语言、工作区布局以及对话输入行为。",
+    layoutHeading: "界面布局",
+    layoutStandardTitle: "标准工作区",
+    layoutStandardDesc: "简洁高效的私密对话、搜索与日常任务界面。",
+    layoutProTitle: "专业与 Zcash 工具",
+    layoutProDesc: "显示完整的代理步骤、ZIP-321 元数据与实时指标。",
+    inputBoxHeading: "输入框",
+    sendKeyLabel: "发送快捷键",
+    sendKeyDesc: "选择在输入框中发送消息的按键方式。",
+    autoFocusLabel: "自动聚焦输入框",
+    autoFocusDesc: "新建对话时自动将光标置于输入框中。",
+    chatHeading: "对话",
+    stepsLabel: "执行步骤详情",
+    stepsDesc: "控制在 AI 回复下方显示多少技术执行细节。",
+    stepsDefault: "标准",
+    stepsVerbose: "详细",
+    defaultPrivacyLabel: "新对话默认模式",
+    defaultPrivacyDesc: "选择默认仅存于内存或自动保存在本地设备。",
+    privacyRam: "私密 (RAM)",
+    privacySaved: "本地保存",
+    modelsTitle: "模型与额度",
+    modelsDesc: "选择默认 AI 模型、会话消费上限和 Zcash 结算网络。",
+    balanceCardLabel: "Overpay 核心余额",
+    defaultModelLabel: "默认 AI 模型",
+    defaultModelDesc: "打开新对话时预选的模型。",
+    sessionCapLabel: "自动消费会话上限",
+    sessionCapDesc: "每次解锁 Zcash 会话的服务端最高消费限额。",
+    defaultRailLabel: "默认 Zcash 网络",
+    defaultRailDesc: "使用 Testnet TAZ 沙盒或真实 Overpay ZEC 充值。",
+    railTestnet: "测试网 (TAZ)",
+    railLive: "主网 ZEC ($1+)",
+    autoAmazonLabel: "默认启用 Amazon 搜索",
+    autoAmazonDesc: "新建对话时自动启用 $0.03 Overpay Amazon 检索。",
+    privacyTitle: "隐私与本地保险库",
+    privacyDesc: "零云端账号。使用纯浏览器端 AES-256-GCM 加密保护本地对话。",
+    vaultCardTitle: "本地保险库密码 (AES-256-GCM)",
+    vaultCardDesc: "使用 WebCrypto PBKDF2 在本机加密对话，密码绝不离开浏览器。",
+    vaultActive: "AES-256 加密已开启",
+    vaultOff: "未设置密码",
+    newPassPlaceholder: "创建密码（至少 4 位）",
+    confirmPassPlaceholder: "确认密码",
+    passMinErr: "密码长度至少为 4 个字符。",
+    passMismatchErr: "两次输入的密码不一致。",
+    enableLock: "启用密码锁",
+    lockNow: "立即锁定",
+    disableLock: "移除密码",
+    dataHeading: "本地数据",
+    exportChats: "导出对话 (.json)",
+    eraseAll: "清除所有本地对话与保险库",
+    eraseDone: "已清除",
+    browserTitle: "隐私浏览器",
+    browserDesc: "配置无追踪搜索引擎、默认阅读模式与分栏宽度。",
+    searchEngineLabel: "隐私搜索引擎",
+    searchEngineDesc: "在浏览器地址栏输入关键词时默认使用。",
+    defaultViewLabel: "默认页面视图",
+    defaultViewDesc: "隐私阅读会过滤追踪脚本；网页框架直接渲染支持的站点。",
+    viewReader: "隐私阅读",
+    viewFrame: "网页框架",
+    sidebarWidthLabel: "左侧栏宽度",
+    browserWidthLabel: "右侧浏览器宽度",
+    resetWidths: "重置分栏宽度",
+    shortcutsTitle: "快捷键",
+    shortcutsDesc: "无需鼠标，使用快捷键高效操作 ZPayAI。",
+    enableShortcutsLabel: "启用键盘快捷键",
+    enableShortcutsDesc: "在工作区启用全局快捷操作。",
+    shortcutsList: [
+      { keys: "Ctrl + K", action: "新建对话" },
+      { keys: "Ctrl + B", action: "显示或隐藏左侧栏" },
+      { keys: "Ctrl + Shift + B", action: "打开或关闭隐私浏览器" },
+      { keys: "Ctrl + Shift + S", action: "打开视觉风格设置" },
+      { keys: "Ctrl + ,", action: "打开设置" },
+      { keys: "Esc", action: "关闭当前弹窗" },
+    ],
+  },
+  de: {
+    title: "Einstellungen",
+    searchPlaceholder: "Einstellungen durchsuchen...",
+    groupPrefs: "EINSTELLUNGEN",
+    groupAgent: "AGENT & DATENSCHUTZ",
+    navGeneral: "Allgemein",
+    navStyling: "Design-Studio",
+    navShortcuts: "Tastenkürzel",
+    navModels: "Modelle & Nutzung",
+    navPrivacy: "Datenschutz & Tresor",
+    navBrowser: "Privater Browser",
+    resetAll: "Alles zurücksetzen",
+    generalTitle: "Allgemein",
+    generalDesc: "Konfiguriere Sprache, Layout, Eingabeverhalten und Standardoptionen.",
+    layoutHeading: "Oberflächen-Layout",
+    layoutStandardTitle: "Standard-Arbeitsbereich",
+    layoutStandardDesc: "Klare Oberfläche für private Chats, Recherche und den Alltag.",
+    layoutProTitle: "Pro & Zcash-Tools",
+    layoutProDesc: "Vollständige Entwickleransicht mit Agenten-Spuren und ZIP-321-Metadaten.",
+    inputBoxHeading: "Eingabefeld",
+    sendKeyLabel: "Nachricht senden",
+    sendKeyDesc: "Wähle die Taste zum Absenden einer Nachricht.",
+    autoFocusLabel: "Eingabefeld automatisch fokussieren",
+    autoFocusDesc: "Setzt den Cursor beim Start eines neuen Chats direkt ins Textfeld.",
+    chatHeading: "Konversation",
+    stepsLabel: "Ausführungsschritte",
+    stepsDesc: "Wie viele technische Details unter KI-Antworten angezeigt werden.",
+    stepsDefault: "Standard",
+    stepsVerbose: "Ausführlich",
+    defaultPrivacyLabel: "Standardmodus für neue Chats",
+    defaultPrivacyDesc: "Starte neue Chats nur im RAM oder speichere sie lokal auf dem Gerät.",
+    privacyRam: "Privat (RAM)",
+    privacySaved: "Lokal gespeichert",
+    modelsTitle: "Modelle & Nutzung",
+    modelsDesc: "Wähle Standard-KI-Modell, Sitzungslimits und Zcash-Netzwerk.",
+    balanceCardLabel: "Overpay Core-Guthaben",
+    defaultModelLabel: "Standard-KI-Modell",
+    defaultModelDesc: "Vorausgewähltes Modell für neue Chats.",
+    sessionCapLabel: "Automatisches Sitzungslimit",
+    sessionCapDesc: "Serverseitige Ausgabengrenze pro freigeschalteter Zcash-Sitzung.",
+    defaultRailLabel: "Standard-Zcash-Netzwerk",
+    defaultRailDesc: "Sicheres Testnet TAZ oder echtes Overpay-ZEC-Guthaben.",
+    railTestnet: "Testnet (TAZ)",
+    railLive: "Live-ZEC ($1+)",
+    autoAmazonLabel: "Amazon-Suche standardmäßig aktiv",
+    autoAmazonDesc: "Startet neue Chats direkt mit der $0.03 Overpay Amazon-Suche.",
+    privacyTitle: "Datenschutz & Lokaler Tresor",
+    privacyDesc: "Keine Server-Konten. Schütze lokale Chats mit AES-256-GCM im Browser.",
+    vaultCardTitle: "Lokales Tresor-Passwort (AES-256-GCM)",
+    vaultCardDesc: "Verschlüsselt gespeicherte Chats lokal mit WebCrypto PBKDF2.",
+    vaultActive: "AES-256-Sperre aktiv",
+    vaultOff: "Kein Passwort gesetzt",
+    newPassPlaceholder: "Passwort erstellen (mind. 4 Zeichen)",
+    confirmPassPlaceholder: "Passwort bestätigen",
+    passMinErr: "Das Passwort muss mindestens 4 Zeichen lang sein.",
+    passMismatchErr: "Die Passwörter stimmen nicht überein.",
+    enableLock: "Passwortsperre aktivieren",
+    lockNow: "Jetzt sperren",
+    disableLock: "Passwort entfernen",
+    dataHeading: "Lokale Daten",
+    exportChats: "Chats exportieren (.json)",
+    eraseAll: "Alle lokalen Chats & Tresor löschen",
+    eraseDone: "Gelöscht",
+    browserTitle: "Privater Browser",
+    browserDesc: "Konfiguriere Suchmaschine ohne Tracking, Leseansicht und Panelgrößen.",
+    searchEngineLabel: "Private Suchmaschine",
+    searchEngineDesc: "Wird bei Suchbegriffen in der Browserleiste genutzt.",
+    defaultViewLabel: "Standard-Seitenansicht",
+    defaultViewDesc: "Der Reader entfernt Tracker; Web-Frame zeigt unterstützte Seiten direkt.",
+    viewReader: "Privater Reader",
+    viewFrame: "Web-Frame",
+    sidebarWidthLabel: "Breite der Seitenleiste",
+    browserWidthLabel: "Breite des Browser-Panels",
+    resetWidths: "Panelbreiten zurücksetzen",
+    shortcutsTitle: "Tastenkürzel",
+    shortcutsDesc: "Steuere ZPayAI blitzschnell per Tastatur.",
+    enableShortcutsLabel: "Tastenkürzel aktivieren",
+    enableShortcutsDesc: "Globale Shortcuts im Arbeitsbereich erlauben.",
+    shortcutsList: [
+      { keys: "Ctrl + K", action: "Neuen Chat starten" },
+      { keys: "Ctrl + B", action: "Seitenleiste ein-/ausblenden" },
+      { keys: "Ctrl + Shift + B", action: "Privaten Browser öffnen/schließen" },
+      { keys: "Ctrl + Shift + S", action: "Design-Studio öffnen" },
+      { keys: "Ctrl + ,", action: "Einstellungen öffnen" },
+      { keys: "Esc", action: "Aktives Fenster schließen" },
+    ],
+  },
+  fr: {
+    title: "Paramètres",
+    searchPlaceholder: "Rechercher un paramètre...",
+    groupPrefs: "PRÉFÉRENCES",
+    groupAgent: "AGENT & CONFIDENTIALITÉ",
+    navGeneral: "Général",
+    navStyling: "Studio de style",
+    navShortcuts: "Raccourcis clavier",
+    navModels: "Modèles & usage",
+    navPrivacy: "Vie privée & coffre",
+    navBrowser: "Navigateur privé",
+    resetAll: "Tout réinitialiser",
+    generalTitle: "Général",
+    generalDesc: "Configurez la langue, la mise en page et le comportement du chat.",
+    layoutHeading: "Disposition de l'interface",
+    layoutStandardTitle: "Espace standard",
+    layoutStandardDesc: "Interface épurée pour le chat privé, la recherche et le quotidien.",
+    layoutProTitle: "Pro & outils Zcash",
+    layoutProDesc: "Vue complète avec traces de l'agent, métadonnées ZIP-321 et métriques.",
+    inputBoxHeading: "Zone de saisie",
+    sendKeyLabel: "Envoi du message",
+    sendKeyDesc: "Choisissez la touche utilisée pour envoyer un message.",
+    autoFocusLabel: "Focus automatique",
+    autoFocusDesc: "Place automatiquement le curseur dans la saisie lors d'un nouveau chat.",
+    chatHeading: "Conversation",
+    stepsLabel: "Détail des étapes",
+    stepsDesc: "Niveau de détails techniques affichés sous les réponses de l'IA.",
+    stepsDefault: "Standard",
+    stepsVerbose: "Détaillé",
+    defaultPrivacyLabel: "Mode des nouveaux chats",
+    defaultPrivacyDesc: "Démarrez en RAM uniquement ou sauvegardez localement sur cet appareil.",
+    privacyRam: "Privé (RAM)",
+    privacySaved: "Enregistré localement",
+    modelsTitle: "Modèles & usage",
+    modelsDesc: "Choisissez votre modèle par défaut, les plafonds et le réseau Zcash.",
+    balanceCardLabel: "Solde Overpay Core",
+    defaultModelLabel: "Modèle IA par défaut",
+    defaultModelDesc: "Modèle présélectionné lors de l'ouverture d'un nouveau chat.",
+    sessionCapLabel: "Plafond automatique de session",
+    sessionCapDesc: "Plafond de dépense côté serveur par session Zcash déverrouillée.",
+    defaultRailLabel: "Réseau Zcash par défaut",
+    defaultRailDesc: "Testnet TAZ sécurisé ou recharges ZEC réelles sur Overpay.",
+    railTestnet: "Testnet (TAZ)",
+    railLive: "ZEC réel ($1+)",
+    autoAmazonLabel: "Activer Amazon par défaut",
+    autoAmazonDesc: "Active la recherche Amazon Overpay ($0.03) dès l'ouverture d'un chat.",
+    privacyTitle: "Confidentialité & coffre local",
+    privacyDesc: "Aucun compte serveur. Protégez vos chats locaux en AES-256-GCM.",
+    vaultCardTitle: "Mot de passe du coffre local (AES-256-GCM)",
+    vaultCardDesc: "Chiffre vos chats enregistrés localement via WebCrypto PBKDF2.",
+    vaultActive: "Verrou AES-256 actif",
+    vaultOff: "Aucun mot de passe",
+    newPassPlaceholder: "Créer un mot de passe (min. 4 car.)",
+    confirmPassPlaceholder: "Confirmer le mot de passe",
+    passMinErr: "Le mot de passe doit contenir au moins 4 caractères.",
+    passMismatchErr: "Les mots de passe ne correspondent pas.",
+    enableLock: "Activer le verrouillage",
+    lockNow: "Verrouiller maintenant",
+    disableLock: "Supprimer le mot de passe",
+    dataHeading: "Données locales",
+    exportChats: "Exporter les chats (.json)",
+    eraseAll: "Effacer tous les chats et le coffre",
+    eraseDone: "Effacé",
+    browserTitle: "Navigateur privé",
+    browserDesc: "Configurez le moteur sans pistage, le mode lecteur et la largeur des panneaux.",
+    searchEngineLabel: "Moteur de recherche privé",
+    searchEngineDesc: "Utilisé lorsque vous saisissez des mots-clés dans le navigateur.",
+    defaultViewLabel: "Affichage par défaut",
+    defaultViewDesc: "Le Lecteur supprime les traceurs ; le cadre web affiche directement le site.",
+    viewReader: "Lecteur privé",
+    viewFrame: "Cadre web",
+    sidebarWidthLabel: "Largeur de la barre latérale",
+    browserWidthLabel: "Largeur du panneau navigateur",
+    resetWidths: "Réinitialiser les largeurs",
+    shortcutsTitle: "Raccourcis clavier",
+    shortcutsDesc: "Naviguez instantanément dans ZPayAI au clavier.",
+    enableShortcutsLabel: "Activer les raccourcis clavier",
+    enableShortcutsDesc: "Autorise les raccourcis globaux dans l'espace de travail.",
+    shortcutsList: [
+      { keys: "Ctrl + K", action: "Démarrer un nouveau chat" },
+      { keys: "Ctrl + B", action: "Afficher ou masquer la barre latérale" },
+      { keys: "Ctrl + Shift + B", action: "Ouvrir ou fermer le navigateur privé" },
+      { keys: "Ctrl + Shift + S", action: "Ouvrir le Studio de style" },
+      { keys: "Ctrl + ,", action: "Ouvrir les Paramètres" },
+      { keys: "Esc", action: "Fermer la fenêtre active" },
+    ],
+  },
+  tr: {
+    title: "Ayarlar",
+    searchPlaceholder: "Ayarlarda ara...",
+    groupPrefs: "TERCİHLER",
+    groupAgent: "AJAN VE GİZLİLİK",
+    navGeneral: "Genel",
+    navStyling: "Stil Stüdyosu",
+    navShortcuts: "Klavye Kısayolları",
+    navModels: "Modeller ve Kullanım",
+    navPrivacy: "Gizlilik ve Kasa",
+    navBrowser: "Gizli Tarayıcı",
+    resetAll: "Tümünü sıfırla",
+    generalTitle: "Genel",
+    generalDesc: "Dili, arayüz düzenini ve sohbet giriş davranışını yapılandırın.",
+    layoutHeading: "Arayüz Düzeni",
+    layoutStandardTitle: "Standart Çalışma Alanı",
+    layoutStandardDesc: "Gizli sohbet, araştırma ve günlük işler için sade arayüz.",
+    layoutProTitle: "Pro ve Zcash Araçları",
+    layoutProDesc: "Ayrıntılı ajan adımları, ZIP-321 verileri ve canlı metriklerle tam görünüm.",
+    inputBoxHeading: "Giriş Kutusu",
+    sendKeyLabel: "Mesaj gönderme",
+    sendKeyDesc: "Sohbette mesaj göndermek için kullanılacak tuşu seçin.",
+    autoFocusLabel: "Otomatik odaklanma",
+    autoFocusDesc: "Yeni sohbet başlatıldığında imleci otomatik giriş alanına getirir.",
+    chatHeading: "Sohbet",
+    stepsLabel: "Adım ayrıntısı",
+    stepsDesc: "YZ yanıtlarının altında ne kadar teknik detay gösterileceğini seçin.",
+    stepsDefault: "Varsayılan",
+    stepsVerbose: "Ayrıntılı",
+    defaultPrivacyLabel: "Yeni sohbet modu",
+    defaultPrivacyDesc: "Yeni sohbetleri yalnızca RAM'de başlatın veya cihazda saklayın.",
+    privacyRam: "Gizli (RAM)",
+    privacySaved: "Yerel kayıt",
+    modelsTitle: "Modeller ve Kullanım",
+    modelsDesc: "Varsayılan YZ modelini, oturum limitlerini ve Zcash ağını seçin.",
+    balanceCardLabel: "Overpay Core bakiyesi",
+    defaultModelLabel: "Varsayılan YZ modeli",
+    defaultModelDesc: "Yeni sohbet açıldığında seçili gelen model.",
+    sessionCapLabel: "Otomatik oturum limiti",
+    sessionCapDesc: "Her açılan Zcash oturumu için sunucu tarafı harcama üst sınırı.",
+    defaultRailLabel: "Varsayılan Zcash ağı",
+    defaultRailDesc: "Güvenli Testnet TAZ veya canlı Overpay ZEC kredisi kullanın.",
+    railTestnet: "Testnet (TAZ)",
+    railLive: "Canlı ZEC ($1+)",
+    autoAmazonLabel: "Amazon Aramasını varsayılan aç",
+    autoAmazonDesc: "Yeni sohbetleri $0.03 Overpay Amazon araması açık başlatır.",
+    privacyTitle: "Gizlilik ve Yerel Kasa",
+    privacyDesc: "Sunucu hesabı yok. Yerel sohbetlerinizi tarayıcı içi AES-256-GCM ile koruyun.",
+    vaultCardTitle: "Yerel Kasa Parolası (AES-256-GCM)",
+    vaultCardDesc: "Kayıtlı sohbetleri WebCrypto PBKDF2 ile cihazınızda şifreler.",
+    vaultActive: "AES-256 kilidi etkin",
+    vaultOff: "Parola ayarlanmadı",
+    newPassPlaceholder: "Parola oluştur (en az 4 karakter)",
+    confirmPassPlaceholder: "Parolayı onayla",
+    passMinErr: "Parola en az 4 karakter olmalıdır.",
+    passMismatchErr: "Parolalar eşleşmiyor.",
+    enableLock: "Parola kilidini aç",
+    lockNow: "Şimdi kilitle",
+    disableLock: "Parolayı kaldır",
+    dataHeading: "Yerel Veriler",
+    exportChats: "Sohbetleri dışa aktar (.json)",
+    eraseAll: "Tüm yerel sohbetleri ve kasayı sil",
+    eraseDone: "Temizlendi",
+    browserTitle: "Gizli Tarayıcı",
+    browserDesc: "İzleme yapmayan arama motorunu, okuma modunu ve panel genişliklerini ayarlayın.",
+    searchEngineLabel: "Gizli arama motoru",
+    searchEngineDesc: "Tarayıcı çubuğuna anahtar kelime yazdığınızda kullanılır.",
+    defaultViewLabel: "Varsayılan sayfa görünümü",
+    defaultViewDesc: "Okuyucu izleyicileri temizler; Web Çerçevesi desteklenen siteleri doğrudan açar.",
+    viewReader: "Gizli Okuyucu",
+    viewFrame: "Web Çerçevesi",
+    sidebarWidthLabel: "Sol kenar çubuğu genişliği",
+    browserWidthLabel: "Tarayıcı paneli genişliği",
+    resetWidths: "Genişlikleri sıfırla",
+    shortcutsTitle: "Klavye Kısayolları",
+    shortcutsDesc: "Fareye dokunmadan ZPayAI'yi anında yönetin.",
+    enableShortcutsLabel: "Klavye kısayollarını etkinleştir",
+    enableShortcutsDesc: "Çalışma alanında genel kısayol tuşlarına izin ver.",
+    shortcutsList: [
+      { keys: "Ctrl + K", action: "Yeni sohbet başlat" },
+      { keys: "Ctrl + B", action: "Sol paneli göster veya gizle" },
+      { keys: "Ctrl + Shift + B", action: "Gizli tarayıcıyı aç veya kapat" },
+      { keys: "Ctrl + Shift + S", action: "Stil Stüdyosu'nu aç" },
+      { keys: "Ctrl + ,", action: "Ayarları aç" },
+      { keys: "Esc", action: "Etkin pencereyi kapat" },
+    ],
+  },
 };
 
 export function SettingsModal({
@@ -439,6 +874,7 @@ export function SettingsModal({
   vaultEnabled,
   savedChatCount,
   onUpdateSettings,
+  onChangeLocale,
   onResetSettings,
   onOpenStyling,
   onSetVaultPassword,
@@ -448,7 +884,20 @@ export function SettingsModal({
   onClearAllData,
   onClose,
 }: SettingsModalProps) {
-  const c = SETTINGS_COPY[locale];
+  const c = pickLocale(SETTINGS_COPY, locale);
+  const langMeta =
+    (
+      {
+        en: { heading: "Interface & AI Language", desc: "Changes the entire workspace language and default AI response language." },
+        ru: { heading: "Язык интерфейса и ИИ", desc: "Меняет язык всего приложения и основной язык ответов ИИ." },
+        kz: { heading: "Интерфейс және ЖИ тілі", desc: "Бүкіл қосымшаның және ЖИ жауаптарының тілін өзгертеді." },
+        es: { heading: "Idioma de la interfaz y la IA", desc: "Cambia el idioma de toda la aplicación y de las respuestas de la IA." },
+        zh: { heading: "界面与 AI 语言", desc: "切换整个应用界面语言以及 AI 默认回复语言。" },
+        de: { heading: "Sprache für Oberfläche & KI", desc: "Ändert die Sprache der gesamten App und der KI-Antworten." },
+        fr: { heading: "Langue de l'interface et de l'IA", desc: "Modifie la langue de toute l'application et des réponses IA." },
+        tr: { heading: "Arayüz ve YZ Dili", desc: "Tüm uygulamanın ve yapay zekâ yanıtlarının dilini değiştirir." },
+      } as const
+    )[locale] ?? { heading: "Interface & AI Language", desc: "Changes the entire workspace language and default AI response language." };
   const [section, setSection] = useState<SettingsSection>("general");
   const [searchQuery, setSearchQuery] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -701,6 +1150,44 @@ export function SettingsModal({
             {/* ==================== GENERAL ==================== */}
             {section === "general" && (
               <>
+                {/* Language Picker Card (all 8 world languages!) */}
+                <div>
+                  <div className="mb-1 flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <Globe className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+                    <span>{langMeta.heading}</span>
+                  </div>
+                  <p className="mb-2.5 text-[11.5px] text-[var(--text-secondary)]">
+                    {langMeta.desc}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {SUPPORTED_LOCALES.map((opt) => {
+                      const active = locale === opt.code;
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => onChangeLocale(opt.code)}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                            active
+                              ? "border-[var(--accent-gold)] bg-[var(--accent-gold-soft)]/50 text-[var(--text-primary)]"
+                              : "border-[var(--border-main)] bg-[var(--bg-subtle)]/55 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
+                              {opt.nativeName}
+                            </div>
+                            <div className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+                              {opt.shortCode}
+                            </div>
+                          </div>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent-gold)]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div>
                   <div className="mb-2.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
                     {c.layoutHeading}

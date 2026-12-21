@@ -75,12 +75,12 @@ export async function saveChatAssets(assets: PersistedChatAssets): Promise<void>
   if (!db) return;
   return new Promise((resolve) => {
     try {
-      // Keep per-chat media/files bounded reasonably (max 12 attachments, 30 studio files)
+      // Allow generous per-chat storage in IndexedDB (up to 60 attachments & 100 studio files)
       const bounded: PersistedChatAssets = {
         chatId: assets.chatId,
         updatedAt: Date.now(),
-        studioFiles: assets.studioFiles.slice(0, 30),
-        attachments: assets.attachments.slice(-12),
+        studioFiles: assets.studioFiles.slice(0, 100),
+        attachments: assets.attachments.slice(-60),
       };
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(bounded);

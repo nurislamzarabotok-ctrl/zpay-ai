@@ -46,7 +46,7 @@ import {
   sanitizeArtifactPath,
   stripProtocolBlocksFromChat,
 } from "@/lib/artifacts/parser";
-import { Locale, TRANSLATIONS } from "@/lib/i18n/translations";
+import { isSupportedLocale, Locale, pickLocale, TRANSLATIONS } from "@/lib/i18n/translations";
 import {
   clearAllLocalVaultData,
   disableVaultPassword,
@@ -90,6 +90,7 @@ import {
   RightWorkspaceTab,
 } from "./RightWorkspacePane";
 import { SettingsModal } from "./SettingsModal";
+import { SplashLoader } from "./SplashLoader";
 import { StylingModal } from "./StylingModal";
 import { VaultLockScreen } from "./VaultLockScreen";
 import { WelcomeScreen } from "./WelcomeScreen";
@@ -213,7 +214,6 @@ interface SavedChatThread {
 }
 
 type TabKey = "workspace" | "treasury" | "payQr";
-const LOCALES: Locale[] = ["en", "ru", "kz"];
 
 const FALLBACK_MODELS: OverpayModel[] = [
   { id: "auto", label: "Auto (Overpay + 65K Failover)", provider: "ZPayAI", estCentsPerCall: 1 },
@@ -304,6 +304,91 @@ const EXTRA_LABELS: Record<
     sendAria: "Хабарлама жіберу",
     capSuffix: "шегі",
   },
+  es: {
+    styling: "Estilo",
+    settings: "Ajustes",
+    chatsHeading: "Chats guardados",
+    noSavedChats: "Aún no hay chats guardados",
+    privateMode: "Privado (RAM)",
+    savedMode: "Guardado",
+    privateHint: "Solo en RAM · se borra al cerrar",
+    savedHint: "Guardado localmente en este dispositivo",
+    toggleSidebar: "Mostrar u ocultar barra lateral",
+    toggleBrowser: "Abrir u ocultar navegador privado",
+    lockApp: "Bloquear",
+    openInBrowser: "Ver",
+    haveTxid: "¿Tienes un txid de testnet?",
+    sendAria: "Enviar mensaje",
+    capSuffix: "límite",
+  },
+  zh: {
+    styling: "视觉风格",
+    settings: "设置",
+    chatsHeading: "已保存对话",
+    noSavedChats: "暂无已保存对话",
+    privateMode: "私密 (RAM)",
+    savedMode: "本地保存",
+    privateHint: "仅存内存 · 关闭即销毁",
+    savedHint: "已保存在本设备本地",
+    toggleSidebar: "显示或隐藏侧边栏",
+    toggleBrowser: "打开或隐藏隐私浏览器",
+    lockApp: "锁定",
+    openInBrowser: "预览",
+    haveTxid: "已有测试网 txid？",
+    sendAria: "发送消息",
+    capSuffix: "上限",
+  },
+  de: {
+    styling: "Design",
+    settings: "Einstellungen",
+    chatsHeading: "Gespeicherte Chats",
+    noSavedChats: "Noch keine gespeicherten Chats",
+    privateMode: "Privat (RAM)",
+    savedMode: "Gespeichert",
+    privateHint: "Nur im RAM · beim Schließen gelöscht",
+    savedHint: "Lokal auf diesem Gerät gespeichert",
+    toggleSidebar: "Seitenleiste ein-/ausblenden",
+    toggleBrowser: "Privaten Browser ein-/ausblenden",
+    lockApp: "Sperren",
+    openInBrowser: "Vorschau",
+    haveTxid: "Testnet-Txid vorhanden?",
+    sendAria: "Nachricht senden",
+    capSuffix: "Limit",
+  },
+  fr: {
+    styling: "Style",
+    settings: "Paramètres",
+    chatsHeading: "Chats enregistrés",
+    noSavedChats: "Aucun chat enregistré",
+    privateMode: "Privé (RAM)",
+    savedMode: "Enregistré",
+    privateHint: "RAM uniquement · effacé à la fermeture",
+    savedHint: "Enregistré localement sur cet appareil",
+    toggleSidebar: "Afficher ou masquer la barre latérale",
+    toggleBrowser: "Ouvrir ou masquer le navigateur",
+    lockApp: "Verrouiller",
+    openInBrowser: "Aperçu",
+    haveTxid: "Vous avez un txid testnet ?",
+    sendAria: "Envoyer le message",
+    capSuffix: "plafond",
+  },
+  tr: {
+    styling: "Stil",
+    settings: "Ayarlar",
+    chatsHeading: "Kayıtlı sohbetler",
+    noSavedChats: "Henüz kayıtlı sohbet yok",
+    privateMode: "Gizli (RAM)",
+    savedMode: "Kayıtlı",
+    privateHint: "Yalnızca RAM · kapanışta silinir",
+    savedHint: "Bu cihazda yerel olarak saklanır",
+    toggleSidebar: "Kenar çubuğunu göster/gizle",
+    toggleBrowser: "Gizli tarayıcıyı aç/gizle",
+    lockApp: "Kilitle",
+    openInBrowser: "Önizle",
+    haveTxid: "Testnet txid'iniz var mı?",
+    sendAria: "Mesaj gönder",
+    capSuffix: "limit",
+  },
 };
 
 function formatUsd(cents: number | null | undefined): string {
@@ -329,6 +414,7 @@ export default function ZPayWorkspace() {
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
   const [locale, setLocale] = useState<Locale>("en");
   const [showWelcome, setShowWelcome] = useState<boolean>(false);
+  const [showSplash, setShowSplash] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<TabKey>("workspace");
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [browserOpen, setBrowserOpen] = useState<boolean>(false);
@@ -406,6 +492,7 @@ export default function ZPayWorkspace() {
     text: string;
     attachmentName?: string;
     attachmentSizeKb?: number;
+    attachmentPreview?: string;
     attachmentPayload?: { name: string; content: string };
     mediaParts?: MediaInlinePart[];
     mode: string;
@@ -447,10 +534,10 @@ export default function ZPayWorkspace() {
   const receiptFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const t = TRANSLATIONS[locale];
-  const ex = EXTRA_LABELS[locale];
+  const ex = pickLocale(EXTRA_LABELS, locale);
   const availableModels = status?.models?.length ? status.models : FALLBACK_MODELS;
 
-  // Hydrate Settings, Locale, Welcome, Vault & Saved Chats
+  // Hydrate Settings, Locale, Onboarding vs Returning Splash, Vault & Saved Chats
   useEffect(() => {
     const loaded = loadSettings();
     setSettings(loaded);
@@ -468,12 +555,14 @@ export default function ZPayWorkspace() {
 
     try {
       const savedLocale = localStorage.getItem("zpayai_locale");
-      if (savedLocale === "en" || savedLocale === "ru" || savedLocale === "kz") {
+      if (isSupportedLocale(savedLocale)) {
         setLocale(savedLocale);
       }
-      const seen = sessionStorage.getItem("zpayai_intro_seen");
-      if (!seen) {
+      const onboarded = localStorage.getItem("zpayai_onboarded_v1") === "1";
+      if (!onboarded) {
         setShowWelcome(true);
+      } else {
+        setShowSplash(true);
       }
     } catch {
       // ignore
@@ -616,11 +705,23 @@ export default function ZPayWorkspace() {
 
   const dismissWelcome = () => {
     setShowWelcome(false);
+    setShowSplash(false);
     try {
+      localStorage.setItem("zpayai_onboarded_v1", "1");
       sessionStorage.setItem("zpayai_intro_seen", "1");
     } catch {
       // ignore
     }
+  };
+
+  const openImageLightbox = (src: string, name = "image.jpg") => {
+    if (!src) return;
+    setFullscreenArtifact({
+      path: name,
+      content: src,
+      language: "image",
+      source: "user",
+    });
   };
 
   // Persist saved chats whenever a non-private chat updates
@@ -696,7 +797,23 @@ export default function ZPayWorkspace() {
       const nextFiles = Array.from(mergedStudio.values());
       setStudioFiles(nextFiles);
       setSelectedStudioPath(nextFiles[0]?.path ?? null);
-      setChatAttachments(assets?.attachments || []);
+      const restoredAtts = assets?.attachments || [];
+      setChatAttachments(restoredAtts);
+
+      // Hydrate image previews in saved chat bubbles from IndexedDB so attached photos remain clickable & visible after reload!
+      if (restoredAtts.length > 0) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.role !== "user" || m.attachmentPreview || !m.attachmentName) return m;
+            const match = restoredAtts.find(
+              (a) =>
+                a.previewDataUrl &&
+                (m.attachmentName === a.name || m.attachmentName?.startsWith(`${a.name} (`))
+            );
+            return match?.previewDataUrl ? { ...m, attachmentPreview: match.previewDataUrl } : m;
+          })
+        );
+      }
     });
   };
 
@@ -946,7 +1063,7 @@ export default function ZPayWorkspace() {
       textAttachments.push(args.attachmentPayload);
       seenTextNames.add(args.attachmentPayload.name);
     }
-    for (let i = memoryPool.length - 1; i >= 0 && textAttachments.length < 3; i--) {
+    for (let i = memoryPool.length - 1; i >= 0 && textAttachments.length < 6; i--) {
       const item = memoryPool[i];
       if (item.kind === "text" && item.content && !seenTextNames.has(item.name)) {
         textAttachments.push({ name: item.name, content: item.content });
@@ -959,20 +1076,18 @@ export default function ZPayWorkspace() {
     const pushMedia = (parts?: MediaInlinePart[]) => {
       if (!parts) return;
       for (const mp of parts) {
-        if (combinedMediaParts.length >= 8) break;
-        if (mediaCharBudget + mp.dataBase64.length > 3_500_000) continue;
+        if (combinedMediaParts.length >= 10) break;
+        if (mediaCharBudget + mp.dataBase64.length > 3_800_000) continue;
         mediaCharBudget += mp.dataBase64.length;
         combinedMediaParts.push(mp);
       }
     };
     pushMedia(args.mediaParts);
-    if (combinedMediaParts.length === 0) {
-      // Carry forward the most recent saved photos/video frames from this chat automatically!
-      for (let i = memoryPool.length - 1; i >= 0 && combinedMediaParts.length < 8; i--) {
-        const item = memoryPool[i];
-        if (item.mediaParts && item.mediaParts.length > 0) {
-          pushMedia(item.mediaParts);
-        }
+    // Always carry forward recent saved photos/video frames from this chat memory too (up to budget)!
+    for (let i = memoryPool.length - 1; i >= 0 && combinedMediaParts.length < 10; i--) {
+      const item = memoryPool[i];
+      if (item.mediaParts && item.mediaParts.length > 0) {
+        pushMedia(item.mediaParts);
       }
     }
 
@@ -1168,7 +1283,7 @@ export default function ZPayWorkspace() {
       updatedChatAttachments = [
         ...chatAttachments.filter((a) => a.name !== newEntry.name),
         newEntry,
-      ].slice(-12);
+      ].slice(-60);
       setChatAttachments(updatedChatAttachments);
     }
 
@@ -1198,6 +1313,7 @@ export default function ZPayWorkspace() {
       text: visibleText,
       attachmentName: fileLabel,
       attachmentSizeKb: fileSizeKb,
+      attachmentPreview: filePreview,
       attachmentPayload,
       mediaParts: mediaPartsPayload,
       mode: chatMode,
@@ -1271,6 +1387,7 @@ export default function ZPayWorkspace() {
           text: toSend.text,
           attachmentName: toSend.attachmentName,
           attachmentSizeKb: toSend.attachmentSizeKb,
+          attachmentPreview: toSend.attachmentPreview,
           attachmentPayload: toSend.attachmentPayload,
           mediaParts: toSend.mediaParts,
           mode: toSend.mode,
@@ -1348,7 +1465,7 @@ export default function ZPayWorkspace() {
       if (!extracted) return;
       setAttachedFile({
         name: file.name,
-        content: extracted.text.slice(0, 7000),
+        content: extracted.text.slice(0, 14000),
         sha256Short: extracted.sha256Short,
         sizeKb,
       });
@@ -1361,16 +1478,16 @@ export default function ZPayWorkspace() {
 
     if (["png", "jpg", "jpeg", "webp", "mp4", "webm", "mov", "m4v"].includes(ext)) {
       const isVideo = ["mp4", "webm", "mov", "m4v"].includes(ext) || file.type.startsWith("video/");
-      const maxBytes = isVideo ? 150 * 1024 * 1024 : 15 * 1024 * 1024;
+      const maxBytes = isVideo ? 250 * 1024 * 1024 : 30 * 1024 * 1024;
       if (file.size > maxBytes) {
         setErrorBanner(
           isVideo
             ? locale === "ru"
-              ? "Видео превышает лимит 150 МБ."
-              : "Video exceeds the 150 MB limit."
+              ? "Видео превышает лимит 250 МБ."
+              : "Video exceeds the 250 MB limit."
             : locale === "ru"
-              ? "Изображение превышает лимит 15 МБ."
-              : "Image exceeds the 15 MB limit."
+              ? "Изображение превышает лимит 30 МБ."
+              : "Image exceeds the 30 MB limit."
         );
         return;
       }
@@ -1408,18 +1525,22 @@ export default function ZPayWorkspace() {
       return;
     }
 
-    if (file.size > 300_000) {
-      setErrorBanner("Text/code file is too large for chat input (max 300 KB).");
+    if (file.size > 2_000_000) {
+      setErrorBanner(
+        locale === "ru"
+          ? "Текстовый файл превышает лимит 2 МБ."
+          : "Text/code file exceeds the 2 MB limit."
+      );
       return;
     }
     const text = await file.text();
-    const trimmed = text.slice(0, 7000);
+    const trimmed = text.slice(0, 14000);
     const hash = await computeBrowserSha256(trimmed);
     setAttachedFile({ name: file.name, content: trimmed, sha256Short: hash.slice(0, 12), sizeKb });
     setStudioFiles((prev) => [
       {
         path: safePath,
-        content: text.slice(0, 60000),
+        content: text.slice(0, 120000),
         language: inferLanguageFromPath(safePath),
         source: "user",
       },
@@ -1427,10 +1548,75 @@ export default function ZPayWorkspace() {
     ]);
   };
 
+  const ingestFileList = async (files: FileList | File[]) => {
+    const arr = Array.from(files).slice(0, 12);
+    if (arr.length === 0) return;
+    if (arr.length === 1) {
+      await ingestUploadedFile(arr[0]);
+      return;
+    }
+    // Multi-file upload: process earlier files straight into per-chat IndexedDB memory, and attach the last one cleanly!
+    for (let i = 0; i < arr.length - 1; i++) {
+      const f = arr[i];
+      const ext = f.name.split(".").pop()?.toLowerCase() || "";
+      const sizeKb = Math.max(1, Math.round(f.size / 1024));
+      if (["png", "jpg", "jpeg", "webp", "mp4", "webm", "mov", "m4v"].includes(ext)) {
+        const isVideo = ["mp4", "webm", "mov", "m4v"].includes(ext) || f.type.startsWith("video/");
+        if (f.size <= (isVideo ? 250 : 30) * 1024 * 1024) {
+          setPreparingMedia(true);
+          try {
+            const prepared = await prepareUploadedMedia(f);
+            const entry: PersistedChatAttachment = {
+              id: `att_${Date.now().toString(36)}_${i}`,
+              name: f.name,
+              kind: isVideo ? "video" : "image",
+              content: `[${prepared.summaryBadge}]`,
+              sizeKb,
+              previewDataUrl: prepared.previewDataUrl,
+              mediaBadge: prepared.summaryBadge,
+              mediaParts: prepared.mediaParts,
+              addedAt: Date.now(),
+            };
+            setChatAttachments((prev) => [...prev.filter((a) => a.name !== entry.name), entry].slice(-60));
+          } catch {
+            // ignore single broken item in batch
+          } finally {
+            setPreparingMedia(false);
+          }
+        }
+      } else if (ext === "pdf" || ext === "docx") {
+        const extracted = await extractBinaryFile(f);
+        if (extracted) {
+          const entry: PersistedChatAttachment = {
+            id: `att_${Date.now().toString(36)}_${i}`,
+            name: f.name,
+            kind: "text",
+            content: extracted.text.slice(0, 14000),
+            sizeKb,
+            addedAt: Date.now(),
+          };
+          setChatAttachments((prev) => [...prev.filter((a) => a.name !== entry.name), entry].slice(-60));
+        }
+      } else if (f.size <= 2_000_000) {
+        const txt = await f.text();
+        const entry: PersistedChatAttachment = {
+          id: `att_${Date.now().toString(36)}_${i}`,
+          name: f.name,
+          kind: "text",
+          content: txt.slice(0, 14000),
+          sizeKb,
+          addedAt: Date.now(),
+        };
+        setChatAttachments((prev) => [...prev.filter((a) => a.name !== entry.name), entry].slice(-60));
+      }
+    }
+    await ingestUploadedFile(arr[arr.length - 1]);
+  };
+
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    void ingestUploadedFile(file);
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    void ingestFileList(files);
     e.target.value = "";
   };
 
@@ -1661,7 +1847,6 @@ export default function ZPayWorkspace() {
     coreBalanceCents !== null && coreBalanceCents !== undefined
       ? Math.floor(coreBalanceCents / 2)
       : null;
-  const locIdx = LOCALES.indexOf(locale);
 
   const navItems: Array<{ key: TabKey; label: string; icon: typeof MessageSquare }> = [
     { key: "workspace", label: t.sidebar.workspace, icon: MessageSquare },
@@ -1689,7 +1874,7 @@ export default function ZPayWorkspace() {
         resolvedTheme={resolvedTheme}
       />
 
-      {/* Swipeable Welcome Overlay */}
+      {/* First-Time Swipeable Welcome Overlay (with built-in 8-language picker) */}
       {showWelcome && (
         <WelcomeScreen
           locale={locale}
@@ -1704,6 +1889,15 @@ export default function ZPayWorkspace() {
             })
           }
           onDismiss={dismissWelcome}
+        />
+      )}
+
+      {/* Returning-User Styling-Aware Branded Splash Loader (~1.4s + Particle Dissolve) */}
+      {showSplash && !showWelcome && (
+        <SplashLoader
+          theme={resolvedTheme}
+          accentColor={settings.accentColor}
+          onDone={() => setShowSplash(false)}
         />
       )}
 
@@ -1904,31 +2098,7 @@ export default function ZPayWorkspace() {
                   <Moon className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              {/* Animated EN | RU | KZ */}
-              <div
-                role="group"
-                aria-label="Language switcher"
-                className="theme-surface relative grid w-[114px] grid-cols-3 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[10.5px] font-semibold"
-              >
-                <span
-                  style={{ transform: `translateX(${locIdx * 100}%)` }}
-                  className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(33.333%-2px)] rounded-full bg-[var(--btn-primary-bg)] transition-transform duration-300 ease-out"
-                />
-                {LOCALES.map((loc) => (
-                  <button
-                    key={loc}
-                    onClick={() => applyLocale(loc)}
-                    className={`relative z-10 py-1 uppercase transition-colors duration-200 ${
-                      locale === loc
-                        ? "text-[var(--btn-primary-fg)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {loc}
-                  </button>
-                ))}
-              </div>
+              <span className="font-mono text-[10.5px] text-[var(--text-muted)]">v1.0</span>
             </div>
 
             <div className="flex items-center justify-between px-2 pt-0.5 text-[12px] text-[var(--text-secondary)]">
@@ -1946,7 +2116,6 @@ export default function ZPayWorkspace() {
                   {t.sidebar.privacyPolicy}
                 </button>
               </div>
-              <span className="font-mono text-[10.5px] text-[var(--text-muted)]">v1.0</span>
             </div>
           </div>
         </aside>
@@ -2175,30 +2344,7 @@ export default function ZPayWorkspace() {
                     <Moon className="h-3.5 w-3.5" />
                   </button>
                 </div>
-
-                <div
-                  role="group"
-                  aria-label="Language switcher"
-                  className="theme-surface relative grid w-[124px] grid-cols-3 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px] font-semibold"
-                >
-                  <span
-                    style={{ transform: `translateX(${locIdx * 100}%)` }}
-                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(33.333%-2px)] rounded-full bg-[var(--btn-primary-bg)] transition-transform duration-300 ease-out"
-                  />
-                  {LOCALES.map((loc) => (
-                    <button
-                      key={loc}
-                      onClick={() => applyLocale(loc)}
-                      className={`relative z-10 py-1 uppercase transition-colors duration-200 ${
-                        locale === loc
-                          ? "text-[var(--btn-primary-fg)]"
-                          : "text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {loc}
-                    </button>
-                  ))}
-                </div>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">v1.0</span>
               </div>
 
               <div className="flex items-center justify-between px-1 text-[12px] text-[var(--text-secondary)]">
@@ -2467,11 +2613,27 @@ export default function ZPayWorkspace() {
                       {msg.role === "user" ? (
                         <div className="max-w-[90%] rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[14px] leading-relaxed sm:max-w-[85%] sm:rounded-3xl sm:px-4 sm:py-3">
                           {msg.attachmentPreview && (
-                            <img
-                              src={msg.attachmentPreview}
-                              alt={msg.attachmentName || "Attached media"}
-                              className="mb-2 max-h-44 rounded-xl border border-[var(--border-main)] object-cover"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openImageLightbox(
+                                  msg.attachmentPreview!,
+                                  msg.attachmentName || "photo.jpg"
+                                )
+                              }
+                              title={locale === "ru" ? "Открыть фото на весь экран" : "View full image"}
+                              className="group relative mb-2 block overflow-hidden rounded-xl border border-[var(--border-main)] bg-black/5 text-left transition hover:border-[var(--accent-gold)]"
+                            >
+                              <img
+                                src={msg.attachmentPreview}
+                                alt={msg.attachmentName || "Attached media"}
+                                loading="lazy"
+                                className="max-h-52 w-auto max-w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                              />
+                              <span className="pointer-events-none absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white opacity-85 backdrop-blur-xs transition group-hover:scale-105 group-hover:opacity-100">
+                                <Maximize2 className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
                           )}
                           {msg.attachmentName && (
                             <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
@@ -3380,8 +3542,9 @@ export default function ZPayWorkspace() {
             onDrop={(e) => {
               e.preventDefault();
               setIsDraggingFiles(false);
-              const dropped = e.dataTransfer.files?.[0];
-              if (dropped) void ingestUploadedFile(dropped);
+              if (e.dataTransfer.files?.length) {
+                void ingestFileList(e.dataTransfer.files);
+              }
             }}
             className="shrink-0 bg-gradient-to-t from-[var(--bg-app)] via-[var(--bg-app)]/92 to-transparent px-2.5 pt-1.5 pb-2 sm:px-4 sm:pt-2 sm:pb-4"
           >
@@ -3406,20 +3569,39 @@ export default function ZPayWorkspace() {
                     {chatAttachments.map((att) => (
                       <div
                         key={att.id}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] py-0.5 pr-1.5 pl-1.5 text-[11px]"
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] py-0.5 pr-1.5 pl-1.5 text-[11px] transition hover:border-[var(--accent-gold)]"
                       >
-                        {att.previewDataUrl ? (
-                          <img
-                            src={att.previewDataUrl}
-                            alt={att.name}
-                            className="h-4 w-4 rounded-full object-cover"
-                          />
-                        ) : (
-                          <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
-                        )}
-                        <span className="max-w-[110px] truncate font-medium text-[var(--text-primary)]">
-                          {att.name}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (att.previewDataUrl) {
+                              openImageLightbox(att.previewDataUrl, att.name);
+                            } else {
+                              setFullscreenArtifact({
+                                path: att.name,
+                                content: att.content,
+                                language: inferLanguageFromPath(att.name),
+                                source: "user",
+                              });
+                            }
+                          }}
+                          title={att.name}
+                          className="inline-flex items-center gap-1.5 text-left"
+                        >
+                          {att.previewDataUrl ? (
+                            <img
+                              src={att.previewDataUrl}
+                              alt={att.name}
+                              loading="lazy"
+                              className="h-4 w-4 rounded-full object-cover"
+                            />
+                          ) : (
+                            <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
+                          )}
+                          <span className="max-w-[115px] truncate font-medium text-[var(--text-primary)]">
+                            {att.name}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleRemoveChatAttachment(att.id)}
@@ -3450,11 +3632,18 @@ export default function ZPayWorkspace() {
                   <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11.5px] sm:mb-2 sm:px-3">
                     <div className="flex min-w-0 items-center gap-2">
                       {attachedFile.imagePreview ? (
-                        <img
-                          src={attachedFile.imagePreview}
-                          alt={attachedFile.name}
-                          className="h-8 w-8 shrink-0 rounded-md object-cover"
-                        />
+                        <button
+                          type="button"
+                          onClick={() => openImageLightbox(attachedFile.imagePreview!, attachedFile.name)}
+                          title={locale === "ru" ? "Открыть фото" : "View image"}
+                          className="shrink-0 overflow-hidden rounded-md border border-[var(--border-main)] transition hover:border-[var(--accent-gold)]"
+                        >
+                          <img
+                            src={attachedFile.imagePreview}
+                            alt={attachedFile.name}
+                            className="h-8 w-8 object-cover"
+                          />
+                        </button>
                       ) : (
                         <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-green)]" />
                       )}
@@ -3509,6 +3698,7 @@ export default function ZPayWorkspace() {
                     <input
                       ref={fileInputRef}
                       type="file"
+                      multiple
                       accept=".pdf,.docx,.txt,.md,.json,.csv,.tsv,.html,.css,.js,.jsx,.ts,.tsx,.py,.sol,.rs,.sql,.log,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.m4v,image/*,video/*"
                       onChange={handleFileAttach}
                       className="hidden"
@@ -4059,6 +4249,7 @@ export default function ZPayWorkspace() {
         vaultEnabled={vaultEnabled}
         savedChatCount={savedChats.length}
         onUpdateSettings={updateSettings}
+        onChangeLocale={applyLocale}
         onResetSettings={resetSettings}
         onOpenStyling={() => setOpenModal("styling")}
         onSetVaultPassword={handleSetVaultPassword}

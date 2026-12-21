@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, ChevronUp, Moon, Sun } from "lucide-react";
-import { Locale, TRANSLATIONS } from "@/lib/i18n/translations";
+import { ArrowRight, Check, ChevronUp, Globe, Moon, Sun } from "lucide-react";
+import { Locale, SUPPORTED_LOCALES, TRANSLATIONS } from "@/lib/i18n/translations";
 
 interface WelcomeScreenProps {
   locale: Locale;
@@ -24,7 +24,16 @@ interface DissolveParticle {
   swirl: number;
 }
 
-const LOCALES: Locale[] = ["en", "ru", "kz"];
+const LANG_PROMPT: Record<Locale, string> = {
+  en: "Choose your language",
+  ru: "Выберите язык",
+  kz: "Тілді таңдаңыз",
+  es: "Elige tu idioma",
+  zh: "选择你的语言",
+  de: "Wähle deine Sprache",
+  fr: "Choisissez votre langue",
+  tr: "Dilinizi seçin",
+};
 
 export function WelcomeScreen({
   locale,
@@ -197,7 +206,9 @@ export function WelcomeScreen({
 
   const activeSlide = t.slides[slideIdx];
   const isLast = slideIdx === t.slides.length - 1;
-  const locIdx = LOCALES.indexOf(locale);
+  const activeLocaleMeta =
+    SUPPORTED_LOCALES.find((l) => l.code === locale) ?? SUPPORTED_LOCALES[0];
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
 
   return (
     <div
@@ -233,26 +244,46 @@ export function WelcomeScreen({
           closing ? "-translate-y-3 opacity-0" : "translate-y-0 opacity-100"
         }`}
       >
-        <div className="flex items-center gap-2">
-          {/* Animated Language Pill */}
-          <div className="relative grid w-[126px] grid-cols-3 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px] font-semibold">
-            <span
-              style={{ transform: `translateX(${locIdx * 100}%)` }}
-              className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(33.333%-2px)] rounded-full bg-[var(--btn-primary-bg)] transition-transform duration-300 ease-out"
-            />
-            {LOCALES.map((loc) => (
-              <button
-                key={loc}
-                onClick={() => onChangeLocale(loc)}
-                className={`relative z-10 py-1 uppercase transition-colors duration-200 ${
-                  locale === loc
-                    ? "text-[var(--btn-primary-fg)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+        <div className="relative flex items-center gap-2">
+          {/* Compact Language Dropdown Trigger (all 8 languages available on every slide!) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setLangMenuOpen((v) => !v)}
+              aria-label="Choose language"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-3 text-[11.5px] font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
+            >
+              <Globe className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+              <span>{activeLocaleMeta.nativeName}</span>
+            </button>
+            {langMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="theme-surface animate-modal-enter absolute left-0 top-10 z-40 grid w-[240px] grid-cols-2 gap-1 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-2 shadow-xl"
               >
-                {loc}
-              </button>
-            ))}
+                {SUPPORTED_LOCALES.map((opt) => {
+                  const selected = opt.code === locale;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => {
+                        onChangeLocale(opt.code);
+                        setLangMenuOpen(false);
+                      }}
+                      className={`flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
+                        selected
+                          ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <span className="truncate">{opt.nativeName}</span>
+                      {selected && <Check className="h-3 w-3 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Animated Theme Pill */}
@@ -323,6 +354,34 @@ export function WelcomeScreen({
         <p className="mt-3 max-w-md text-[14px] leading-relaxed text-[var(--text-secondary)] sm:mt-4 sm:text-[15px]">
           {activeSlide.body}
         </p>
+
+        {/* First-time Language Picker Grid right on Slide 1 */}
+        {slideIdx === 0 && (
+          <div className="mt-4 w-full max-w-[440px] sm:mt-5">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              {LANG_PROMPT[locale]}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {SUPPORTED_LOCALES.map((opt) => {
+                const selected = opt.code === locale;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => onChangeLocale(opt.code)}
+                    className={`flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-[12px] font-semibold transition ${
+                      selected
+                        ? "border-[var(--accent-gold)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs"
+                        : "border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <span className="truncate">{opt.nativeName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Slide Dots */}
         <div className="mt-5 flex items-center gap-2 sm:mt-7">

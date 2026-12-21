@@ -35,57 +35,155 @@ export function SkillsModal({
 
   if (!open) return null;
 
-  const t =
-    locale === "ru"
-      ? {
-          title: "Скиллы ИИ (Skills)",
-          subtitle: "Управляйте поведением и форматом ответов ИИ — активные скиллы сразу меняют стиль и глубину работы модели.",
-          activeCount: `Активно: ${enabledIds.length}`,
-          builtinTitle: "Встроенные скиллы",
-          customTitle: "Мои скиллы",
-          addBtn: "Создать свой скилл",
-          namePh: "Название (например: Юрист РК или Python-ментор)",
-          descPh: "Короткое описание (необязательно)",
-          instrPh: "Точная инструкция для ИИ: как отвечать, какой формат использовать, на что обращать внимание...",
-          saveBtn: "Сохранить и включить",
-          cancelBtn: "Отмена",
-          doneBtn: "Готово",
-          on: "Вкл",
-          off: "Выкл",
-        }
-      : locale === "kz"
-        ? {
-            title: "ЖИ дағдылары (Skills)",
-            subtitle: "ЖИ мінез-құлқы мен жауап форматын басқарыңыз — белсенді дағдылар модель жауабын бірден өзгертеді.",
-            activeCount: `Белсенді: ${enabledIds.length}`,
-            builtinTitle: "Кірістірілген дағдылар",
-            customTitle: "Менің дағдыларым",
-            addBtn: "Өз дағдымды қосу",
-            namePh: "Атауы (мысалы: ҚР заңгері немесе Python тәлімгері)",
-            descPh: "Қысқаша сипаттама (міндетті емес)",
-            instrPh: "ЖИ үшін нақты нұсқаулық: қалай жауап беру керек, қандай форматта...",
-            saveBtn: "Сақтау және қосу",
-            cancelBtn: "Бас тарту",
-            doneBtn: "Дайын",
-            on: "Қосулы",
-            off: "Өшірулі",
-          }
-        : {
-            title: "AI Skills",
-            subtitle: "Control how ZPayAI reasons, formats, and acts — enabled skills actively shape every AI response.",
-            activeCount: `Active: ${enabledIds.length}`,
-            builtinTitle: "Built-in Skills",
-            customTitle: "Custom Skills",
-            addBtn: "Create custom skill",
-            namePh: "Skill name (e.g. Startup Pitch Coach or Rust Expert)",
-            descPh: "Short description (optional)",
-            instrPh: "Exact system instruction for the AI: tone, structure, rules, output format...",
-            saveBtn: "Save & enable",
-            cancelBtn: "Cancel",
-            doneBtn: "Done",
-            on: "On",
-            off: "Off",
-          };
+  const COPY: Record<
+    Locale,
+    {
+      title: string;
+      subtitle: string;
+      activeCount: string;
+      builtinTitle: string;
+      customTitle: string;
+      addBtn: string;
+      namePh: string;
+      descPh: string;
+      instrPh: string;
+      saveBtn: string;
+      cancelBtn: string;
+      doneBtn: string;
+      on: string;
+      off: string;
+    }
+  > = {
+    en: {
+      title: "AI Skills",
+      subtitle: "Control how ZPayAI reasons, formats, and acts — enabled skills actively shape every AI response.",
+      activeCount: `Active: ${enabledIds.length}`,
+      builtinTitle: "Built-in Skills",
+      customTitle: "Custom Skills",
+      addBtn: "Create custom skill",
+      namePh: "Skill name (e.g. Startup Pitch Coach or Rust Expert)",
+      descPh: "Short description (optional)",
+      instrPh: "Exact system instruction for the AI: tone, structure, rules, output format...",
+      saveBtn: "Save & enable",
+      cancelBtn: "Cancel",
+      doneBtn: "Done",
+      on: "On",
+      off: "Off",
+    },
+    ru: {
+      title: "Скиллы ИИ (Skills)",
+      subtitle: "Управляйте поведением и форматом ответов ИИ — активные скиллы сразу меняют стиль и глубину работы модели.",
+      activeCount: `Активно: ${enabledIds.length}`,
+      builtinTitle: "Встроенные скиллы",
+      customTitle: "Мои скиллы",
+      addBtn: "Создать свой скилл",
+      namePh: "Название (например: Юрист или Python-ментор)",
+      descPh: "Короткое описание (необязательно)",
+      instrPh: "Точная инструкция для ИИ: как отвечать, какой формат использовать, на что обращать внимание...",
+      saveBtn: "Сохранить и включить",
+      cancelBtn: "Отмена",
+      doneBtn: "Готово",
+      on: "Вкл",
+      off: "Выкл",
+    },
+    kz: {
+      title: "ЖИ дағдылары (Skills)",
+      subtitle: "ЖИ мінез-құлқы мен жауап форматын басқарыңыз — белсенді дағдылар модель жауабын бірден өзгертеді.",
+      activeCount: `Белсенді: ${enabledIds.length}`,
+      builtinTitle: "Кірістірілген дағдылар",
+      customTitle: "Менің дағдыларым",
+      addBtn: "Өз дағдымды қосу",
+      namePh: "Атауы (мысалы: ҚР заңгері немесе Python тәлімгері)",
+      descPh: "Қысқаша сипаттама (міндетті емес)",
+      instrPh: "ЖИ үшін нақты нұсқаулық: қалай жауап беру керек, қандай форматта...",
+      saveBtn: "Сақтау және қосу",
+      cancelBtn: "Бас тарту",
+      doneBtn: "Дайын",
+      on: "Қосулы",
+      off: "Өшірулі",
+    },
+    es: {
+      title: "Habilidades IA (Skills)",
+      subtitle: "Controla cómo razona y responde ZPayAI: las habilidades activas transforman cada respuesta.",
+      activeCount: `Activas: ${enabledIds.length}`,
+      builtinTitle: "Habilidades integradas",
+      customTitle: "Mis habilidades",
+      addBtn: "Crear habilidad",
+      namePh: "Nombre (ej. Mentor de Python o Revisor legal)",
+      descPh: "Descripción breve (opcional)",
+      instrPh: "Instrucción exacta para la IA: tono, formato, reglas...",
+      saveBtn: "Guardar y activar",
+      cancelBtn: "Cancelar",
+      doneBtn: "Listo",
+      on: "Sí",
+      off: "No",
+    },
+    zh: {
+      title: "AI 技能 (Skills)",
+      subtitle: "控制 ZPayAI 的推理方式与输出格式——启用的技能会实时改变每次回复的风格与深度。",
+      activeCount: `已启用: ${enabledIds.length}`,
+      builtinTitle: "内置技能",
+      customTitle: "自定义技能",
+      addBtn: "创建自定义技能",
+      namePh: "技能名称（例如：产品经理或 Rust 专家）",
+      descPh: "简短说明（可选）",
+      instrPh: "给 AI 的精确指令：回答风格、结构、规则或输出格式...",
+      saveBtn: "保存并启用",
+      cancelBtn: "取消",
+      doneBtn: "完成",
+      on: "开",
+      off: "关",
+    },
+    de: {
+      title: "KI-Skills",
+      subtitle: "Steuere Denkweise und Antwortformat von ZPayAI — aktive Skills formen jede Antwort sofort.",
+      activeCount: `Aktiv: ${enabledIds.length}`,
+      builtinTitle: "Integrierte Skills",
+      customTitle: "Eigene Skills",
+      addBtn: "Eigenen Skill erstellen",
+      namePh: "Name (z. B. Vertragsprüfer oder Python-Coach)",
+      descPh: "Kurze Beschreibung (optional)",
+      instrPh: "Genaue Anweisung für die KI: Stil, Struktur, Regeln, Format...",
+      saveBtn: "Speichern & aktivieren",
+      cancelBtn: "Abbrechen",
+      doneBtn: "Fertig",
+      on: "An",
+      off: "Aus",
+    },
+    fr: {
+      title: "Compétences IA (Skills)",
+      subtitle: "Contrôlez le raisonnement et le format de ZPayAI : les compétences actives façonnent chaque réponse.",
+      activeCount: `Actives : ${enabledIds.length}`,
+      builtinTitle: "Compétences intégrées",
+      customTitle: "Mes compétences",
+      addBtn: "Créer une compétence",
+      namePh: "Nom (ex. Coach Pitch ou Expert Python)",
+      descPh: "Courte description (facultatif)",
+      instrPh: "Instruction précise pour l'IA : ton, structure, règles, format...",
+      saveBtn: "Enregistrer et activer",
+      cancelBtn: "Annuler",
+      doneBtn: "Terminé",
+      on: "Actif",
+      off: "Off",
+    },
+    tr: {
+      title: "YZ Yetenekleri (Skills)",
+      subtitle: "ZPayAI'nin düşünme ve yanıt biçimini yönetin — etkin yetenekler her yanıtı anında şekillendirir.",
+      activeCount: `Aktif: ${enabledIds.length}`,
+      builtinTitle: "Yerleşik yetenekler",
+      customTitle: "Özel yeteneklerim",
+      addBtn: "Özel yetenek oluştur",
+      namePh: "Yetenek adı (örn. Hukuk Danışmanı veya Python Mentoru)",
+      descPh: "Kısa açıklama (isteğe bağlı)",
+      instrPh: "YZ için kesin talimat: üslup, yapı, kurallar, çıktı biçimi...",
+      saveBtn: "Kaydet ve etkinleştir",
+      cancelBtn: "İptal",
+      doneBtn: "Tamam",
+      on: "Açık",
+      off: "Kapalı",
+    },
+  };
+  const t = COPY[locale] ?? COPY.en;
 
   const handleSaveCustom = (e: React.FormEvent) => {
     e.preventDefault();

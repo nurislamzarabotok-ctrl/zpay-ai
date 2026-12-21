@@ -45,6 +45,21 @@ export function FullscreenArtifactModal({
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [imageZoomed, setImageZoomed] = useState(false);
+
+  const L =
+    (
+      {
+        en: { preview: "Preview", code: "Code", reload: "Reload", print: "Print / PDF", copy: "Copy", save: "Save", exit: "Exit", exitTitle: "Exit fullscreen (Esc)", fix: "Fix with AI", zoomHint: "Click image to zoom" },
+        ru: { preview: "Превью", code: "Код", reload: "Перезапустить", print: "Печать / PDF", copy: "Копировать", save: "Скачать", exit: "Закрыть", exitTitle: "Выйти (Esc)", fix: "Исправить через ИИ", zoomHint: "Нажмите на фото для увеличения" },
+        kz: { preview: "Көру", code: "Код", reload: "Қайта жүктеу", print: "Басып шығару / PDF", copy: "Көшіру", save: "Жүктеу", exit: "Жабу", exitTitle: "Толық экраннан шығу (Esc)", fix: "ЖИ арқылы түзету", zoomHint: "Үлкейту үшін суретті басыңыз" },
+        es: { preview: "Vista previa", code: "Código", reload: "Recargar", print: "Imprimir / PDF", copy: "Copiar", save: "Guardar", exit: "Salir", exitTitle: "Salir (Esc)", fix: "Corregir con IA", zoomHint: "Pulsa la imagen para ampliar" },
+        zh: { preview: "预览", code: "代码", reload: "重新加载", print: "打印 / PDF", copy: "复制", save: "下载", exit: "退出", exitTitle: "退出全屏 (Esc)", fix: "使用 AI 修复", zoomHint: "点击图片缩放" },
+        de: { preview: "Vorschau", code: "Code", reload: "Neu laden", print: "Drucken / PDF", copy: "Kopieren", save: "Speichern", exit: "Schließen", exitTitle: "Vollbild beenden (Esc)", fix: "Mit KI beheben", zoomHint: "Zum Zoomen anklicken" },
+        fr: { preview: "Aperçu", code: "Code", reload: "Recharger", print: "Imprimer / PDF", copy: "Copier", save: "Enregistrer", exit: "Fermer", exitTitle: "Quitter (Esc)", fix: "Corriger avec l'IA", zoomHint: "Cliquez pour zoomer" },
+        tr: { preview: "Önizleme", code: "Kod", reload: "Yenile", print: "Yazdır / PDF", copy: "Kopyala", save: "İndir", exit: "Kapat", exitTitle: "Tam ekrandan çık (Esc)", fix: "YZ ile düzelt", zoomHint: "Yakınlaştırmak için tıklayın" },
+      } as const
+    )[locale] ?? { preview: "Preview", code: "Code", reload: "Reload", print: "Print / PDF", copy: "Copy", save: "Save", exit: "Exit", exitTitle: "Exit fullscreen (Esc)", fix: "Fix with AI", zoomHint: "Click image to zoom" };
 
   const canPreview = Boolean(
     file &&
@@ -138,9 +153,7 @@ export function FullscreenArtifactModal({
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {locale === "ru" ? "Превью" : locale === "kz" ? "Көру" : "Preview"}
-                </span>
+                <span className="hidden sm:inline">{L.preview}</span>
               </button>
               <button
                 onClick={() => setViewMode("code")}
@@ -151,9 +164,7 @@ export function FullscreenArtifactModal({
                 }`}
               >
                 <Code2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {locale === "ru" ? "Код" : locale === "kz" ? "Код" : "Code"}
-                </span>
+                <span className="hidden sm:inline">{L.code}</span>
               </button>
             </div>
           )}
@@ -164,7 +175,7 @@ export function FullscreenArtifactModal({
                 setPreviewError(null);
                 setReloadKey((k) => k + 1);
               }}
-              title={locale === "ru" ? "Перезапустить" : "Reload"}
+              title={L.reload}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -174,7 +185,7 @@ export function FullscreenArtifactModal({
           {isDocLike && (
             <button
               onClick={handlePrintDoc}
-              title={locale === "ru" ? "Печать / PDF" : "Print / PDF"}
+              title={L.print}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -188,7 +199,7 @@ export function FullscreenArtifactModal({
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1600);
               }}
-              title={locale === "ru" ? "Копировать" : "Copy"}
+              title={L.copy}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               {copied ? (
@@ -201,26 +212,22 @@ export function FullscreenArtifactModal({
 
           <button
             onClick={() => downloadSingleArtifact(file)}
-            title={locale === "ru" ? "Скачать" : "Download"}
+            title={L.save}
             className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
-              {locale === "ru" ? "Скачать" : locale === "kz" ? "Жүктеу" : "Save"}
-            </span>
+            <span className="hidden sm:inline">{L.save}</span>
           </button>
 
           <button
             onClick={onClose}
             aria-label="Exit fullscreen"
-            title={locale === "ru" ? "Выйти из полноэкранного режима (Esc)" : "Exit fullscreen (Esc)"}
+            title={L.exitTitle}
             className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--btn-primary-bg)] px-3 text-[11.5px] font-semibold text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)]"
           >
             <Minimize2 className="h-3.5 w-3.5 sm:hidden" />
             <X className="hidden h-3.5 w-3.5 sm:inline" />
-            <span className="hidden sm:inline">
-              {locale === "ru" ? "Закрыть" : locale === "kz" ? "Жабу" : "Exit"}
-            </span>
+            <span className="hidden sm:inline">{L.exit}</span>
           </button>
         </div>
       </div>
@@ -240,7 +247,7 @@ export function FullscreenArtifactModal({
               }}
               className="shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-3 py-1 text-[11.5px] font-semibold text-[var(--btn-primary-fg)]"
             >
-              {locale === "ru" ? "Исправить через ИИ" : locale === "kz" ? "ЖИ арқылы түзету" : "Fix with AI"}
+              {L.fix}
             </button>
           )}
         </div>
@@ -249,12 +256,27 @@ export function FullscreenArtifactModal({
       {/* Fullscreen Main Canvas / Document Reader / Code Editor */}
       <div className="min-h-0 flex-1 overflow-hidden">
         {file.language === "image" ? (
-          <div className="flex h-full w-full items-center justify-center bg-black/90 p-4">
+          <div
+            onClick={onClose}
+            className="flex h-full w-full flex-col items-center justify-center overflow-auto bg-black/92 p-4"
+          >
             <img
               src={file.content}
               alt={file.path}
-              className="max-h-full max-w-full rounded-xl object-contain"
+              onClick={(e) => {
+                e.stopPropagation();
+                setImageZoomed((z) => !z);
+              }}
+              title={L.zoomHint}
+              className={`rounded-xl shadow-2xl transition-transform duration-200 ${
+                imageZoomed
+                  ? "max-h-none max-w-none cursor-zoom-out scale-100"
+                  : "max-h-[82dvh] max-w-full cursor-zoom-in object-contain"
+              }`}
             />
+            <span className="mt-3 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white/75 backdrop-blur-xs">
+              {L.zoomHint}
+            </span>
           </div>
         ) : viewMode === "preview" && file.language === "html" ? (
           <iframe

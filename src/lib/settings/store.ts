@@ -84,7 +84,7 @@ export const DEFAULT_SETTINGS: ZPaySettings = {
 
 export interface StylePresetDefinition {
   id: string;
-  name: { en: string; ru: string; kz: string };
+  name: Record<"en" | "ru" | "kz" | "es" | "zh" | "de" | "fr" | "tr", string>;
   theme: "light" | "dark";
   bg: string;
   fg: string;
@@ -94,7 +94,7 @@ export interface StylePresetDefinition {
 export const STYLE_PRESETS: StylePresetDefinition[] = [
   {
     id: "warm-paper",
-    name: { en: "Warm Paper", ru: "Тёплая бумага", kz: "Жылы қағаз" },
+    name: { en: "Warm Paper", ru: "Тёплая бумага", kz: "Жылы қағаз", es: "Papel cálido", zh: "暖白纸张", de: "Warmes Papier", fr: "Papier chaud", tr: "Sıcak Kağıt" },
     theme: "light",
     bg: "#F7F6F2",
     fg: "#141413",
@@ -102,7 +102,7 @@ export const STYLE_PRESETS: StylePresetDefinition[] = [
   },
   {
     id: "pure-white",
-    name: { en: "Pure White", ru: "Чистый белый", kz: "Таза ақ" },
+    name: { en: "Pure White", ru: "Чистый белый", kz: "Таза ақ", es: "Blanco puro", zh: "纯净纯白", de: "Reinweiß", fr: "Blanc pur", tr: "Saf Beyaz" },
     theme: "light",
     bg: "#FFFFFF",
     fg: "#111111",
@@ -110,7 +110,7 @@ export const STYLE_PRESETS: StylePresetDefinition[] = [
   },
   {
     id: "mint-editorial",
-    name: { en: "Sage & Emerald", ru: "Шалфей и изумруд", kz: "Зүбаржат ашық" },
+    name: { en: "Sage & Emerald", ru: "Шалфей и изумруд", kz: "Зүбаржат ашық", es: "Salvia y esmeralda", zh: "鼠尾草与翠绿", de: "Salbei & Smaragd", fr: "Sauge & Émeraude", tr: "Adaçayı ve Zümrüt" },
     theme: "light",
     bg: "#F3F7F4",
     fg: "#111A14",
@@ -118,7 +118,7 @@ export const STYLE_PRESETS: StylePresetDefinition[] = [
   },
   {
     id: "obsidian-gold",
-    name: { en: "Obsidian Gold", ru: "Обсидиан и золото", kz: "Обсидиан алтын" },
+    name: { en: "Obsidian Gold", ru: "Обсидиан и золото", kz: "Обсидиан алтын", es: "Obsidiana y oro", zh: "黑曜石金", de: "Obsidian-Gold", fr: "Obsidienne & Or", tr: "Obsidyen Altın" },
     theme: "dark",
     bg: "#111110",
     fg: "#F4F3EE",
@@ -126,7 +126,7 @@ export const STYLE_PRESETS: StylePresetDefinition[] = [
   },
   {
     id: "midnight-cobalt",
-    name: { en: "Midnight Cobalt", ru: "Полночный кобальт", kz: "Түнгі кобальт" },
+    name: { en: "Midnight Cobalt", ru: "Полночный кобальт", kz: "Түнгі кобальт", es: "Cobalto medianoche", zh: "午夜钴蓝", de: "Mitternachts-Kobalt", fr: "Cobalt minuit", tr: "Gece Kobalt" },
     theme: "dark",
     bg: "#0B0F17",
     fg: "#F1F5F9",
@@ -134,7 +134,7 @@ export const STYLE_PRESETS: StylePresetDefinition[] = [
   },
   {
     id: "pure-black",
-    name: { en: "OLED Black", ru: "Глубокий чёрный", kz: "Қанық қара" },
+    name: { en: "OLED Black", ru: "Глубокий чёрный", kz: "Қанық қара", es: "Negro OLED", zh: "纯粹黑", de: "OLED-Schwarz", fr: "Noir OLED", tr: "OLED Siyah" },
     theme: "dark",
     bg: "#000000",
     fg: "#FFFFFF",

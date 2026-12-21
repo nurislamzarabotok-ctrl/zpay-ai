@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MultimodalMediaPart } from "@/lib/ai/directProviders";
 import { orchestratePrivateChat, ReasoningLevel } from "@/lib/ai/orchestrator";
+import { isSupportedLocale, Locale } from "@/lib/i18n/translations";
 import { ActiveSkillPayload } from "@/lib/skills/catalog";
 import { OverpayApiError } from "@/lib/overpay/client";
 import {
@@ -88,17 +89,17 @@ export async function POST(req: NextRequest) {
       body.reasoningLevel === "low" || body.reasoningLevel === "high"
         ? body.reasoningLevel
         : "medium";
-    const locale = body.locale === "ru" || body.locale === "kz" ? body.locale : "en";
-    const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 3) : [];
+    const locale: Locale = isSupportedLocale(body.locale) ? body.locale : "en";
+    const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6) : [];
     const allowedMediaMime = /^(image\/(jpeg|png|webp)|video\/(mp4|webm|quicktime))$/i;
     const mediaParts: MultimodalMediaPart[] = [];
     let totalMediaChars = 0;
     if (Array.isArray(body.mediaParts)) {
-      for (const raw of body.mediaParts.slice(0, 8)) {
+      for (const raw of body.mediaParts.slice(0, 10)) {
         const mime = typeof raw?.mimeType === "string" ? raw.mimeType.trim().toLowerCase() : "";
         const data = typeof raw?.dataBase64 === "string" ? raw.dataBase64.trim() : "";
         if (!allowedMediaMime.test(mime) || !data || data.length < 32) continue;
-        if (totalMediaChars + data.length > 3_900_000) break;
+        if (totalMediaChars + data.length > 3_950_000) break;
         totalMediaChars += data.length;
         mediaParts.push({
           mimeType: mime,
