@@ -731,7 +731,12 @@ export async function searchOverpayShopCatalog(
   rawQuery: string,
   maxBudgetUsd: number | null = null
 ): Promise<{ products: RecommendedProduct[]; totalMatches: number; matchedQuery: string }> {
-  const fetchListings = async (q: string): Promise<{ items: Array<RecommendedProduct & { priceNum: number | null; desc: string }>; total: number }> => {
+  const fetchListings = async (
+    q: string
+  ): Promise<{
+    items: Array<RecommendedProduct & { priceNum: number | null; desc: string; titleScore: number }>;
+    total: number;
+  }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6500);
     try {
@@ -750,7 +755,14 @@ export async function searchOverpayShopCatalog(
       const total = totalMatch ? Number(totalMatch[1]) : 0;
 
       const blocks = md.split(/\n## /).slice(1);
-      const items: Array<RecommendedProduct & { priceNum: number | null; desc: string }> = [];
+      const qTokens = q
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3)
+        .map((w) => w.replace(/s$/, ""));
+      const items: Array<
+        RecommendedProduct & { priceNum: number | null; desc: string; titleScore: number }
+      > = [];
       for (const block of blocks) {
         const lines = block.split(/\r?\n/);
         const title = (lines[0] || "").trim();
@@ -773,6 +785,12 @@ export async function searchOverpayShopCatalog(
           ? `https://www.amazon.com/dp/${asin}`
           : pageUrl;
         const desc = (lines[2] || "").trim().slice(0, 140);
+        const catLine = (block.match(/-\s*From Amazon,[^\n]+/i)?.[0] || "").toLowerCase();
+        const titleLow = title.toLowerCase();
+        const titleScore = qTokens.reduce(
+          (acc, tok) => acc + (titleLow.includes(tok) ? 3 : catLine.includes(tok) ? 2 : 0),
+          0
+        );
 
         items.push({
           title,
@@ -780,11 +798,15 @@ export async function searchOverpayShopCatalog(
           price: priceNum !== null ? `$${priceNum.toFixed(2)}` : undefined,
           priceNum,
           desc,
+          titleScore,
           amazonUrl,
           overpayBuyUrl: pageUrl,
         });
       }
-      return { items, total };
+      // Keep items whose title or category actually matches the searched product (drops false positives like Roku for "headphones")
+      const strictlyRelevant = items.filter((it) => it.titleScore > 0);
+      const finalItems = strictlyRelevant.length >= 2 ? strictlyRelevant : items;
+      return { items: finalItems, total };
     } catch {
       clearTimeout(timer);
       return { items: [], total: 0 };
@@ -799,7 +821,9 @@ export async function searchOverpayShopCatalog(
     if (words[0] !== words[words.length - 1]) queriesToTry.push(words[0]);
   }
 
-  let bestItems: Array<RecommendedProduct & { priceNum: number | null; desc: string }> = [];
+  let bestItems: Array<
+    RecommendedProduct & { priceNum: number | null; desc: string; titleScore: number }
+  > = [];
   let totalMatches = 0;
   let matchedQuery = cleaned;
 
@@ -814,20 +838,25 @@ export async function searchOverpayShopCatalog(
   }
 
   if (maxBudgetUsd !== null && bestItems.length > 0) {
-    const underBudget = bestItems.filter(
-      (p) => p.priceNum !== null && p.priceNum <= maxBudgetUsd * 1.15
-    );
+    const underBudget = bestItems
+      .filter((p) => p.priceNum !== null && p.priceNum <= maxBudgetUsd * 1.15)
+      .sort((a, b) => b.titleScore - a.titleScore || (a.priceNum ?? 99999) - (b.priceNum ?? 99999));
     const overBudget = bestItems
       .filter((p) => p.priceNum === null || p.priceNum > maxBudgetUsd * 1.15)
-      .sort((a, b) => (a.priceNum ?? 99999) - (b.priceNum ?? 99999));
+      .sort((a, b) => b.titleScore - a.titleScore || (a.priceNum ?? 99999) - (b.priceNum ?? 99999));
     bestItems = [...underBudget, ...overBudget];
+  } else {
+    bestItems.sort((a, b) => b.titleScore - a.titleScore);
   }
 
-  const products: RecommendedProduct[] = bestItems.slice(0, 6).map(({ priceNum: _p, desc: _d, ...rest }) => {
-    void _p;
-    void _d;
-    return rest;
-  });
+  const products: RecommendedProduct[] = bestItems
+    .slice(0, 6)
+    .map(({ priceNum: _p, desc: _d, titleScore: _ts, ...rest }) => {
+      void _p;
+      void _d;
+      void _ts;
+      return rest;
+    });
 
   return { products, totalMatches, matchedQuery };
 }

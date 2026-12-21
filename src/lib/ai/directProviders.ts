@@ -99,8 +99,17 @@ async function callSingleGeminiModel(args: {
     temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
   };
   // Bound internal thinking so Gemini 3.5 NEVER spends 50s silently thinking on follow-up code edits!
-  const thinkingBudget =
-    args.reasoningLevel === "low" ? 0 : args.reasoningLevel === "high" ? 1536 : 512;
+  // Note: Gemini 3.5 rejects thinkingBudget: 0 when multimodal inlineData (photo/video) is attached.
+  const hasMediaParts = Boolean(args.mediaParts && args.mediaParts.length > 0);
+  const thinkingBudget = hasMediaParts
+    ? args.reasoningLevel === "high"
+      ? 1024
+      : 512
+    : args.reasoningLevel === "low"
+      ? 0
+      : args.reasoningLevel === "high"
+        ? 1536
+        : 512;
   generationConfig.thinkingConfig = { thinkingBudget };
 
   const controller = new AbortController();
@@ -128,8 +137,8 @@ async function callSingleGeminiModel(args: {
 
     let res = await postOnce(generationConfig);
     let text = await res.text();
-    // If a specific Gemini model rejects thinkingConfig, retry immediately without it!
-    if (res.status === 400 && /thinking/i.test(text)) {
+    // If a specific Gemini model rejects thinkingConfig (or returns 400 invalid argument), retry cleanly without thinkingConfig!
+    if (res.status === 400 && (/thinking|invalid argument/i.test(text))) {
       const { thinkingConfig: _drop, ...plainCfg } = generationConfig;
       void _drop;
       res = await postOnce(plainCfg);
@@ -149,7 +158,8 @@ async function callSingleGeminiModel(args: {
         `Gemini API error (${res.status})`;
       const isDeprecatedOrMissing =
         res.status === 404 ||
-        /no longer available|not found|not supported|deprecated/i.test(msg);
+        res.status === 503 ||
+        /no longer available|not found|not supported|deprecated|high demand|overloaded/i.test(msg);
       throw new OverpayApiError(
         msg,
         res.status,

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
@@ -89,7 +90,7 @@ export function FullscreenArtifactModal({
     };
   }, [file, onClose]);
 
-  if (!file) return null;
+  if (!file || typeof document === "undefined") return null;
 
   const isDocLike = file.language === "word" || file.language === "markdown";
 
@@ -107,12 +108,12 @@ export function FullscreenArtifactModal({
     win.print();
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={file.path}
-      className="animate-backdrop fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-[var(--bg-app)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[var(--text-primary)]"
+      className="animate-backdrop fixed inset-0 z-[90] flex h-[100dvh] w-screen flex-col bg-[var(--bg-app)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[var(--text-primary)]"
     >
       {/* Compact Top Fullscreen Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-main)] bg-[var(--bg-card)]/95 px-3 py-2 backdrop-blur-md sm:px-5 sm:py-2.5">
@@ -316,6 +317,7 @@ export function FullscreenArtifactModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
