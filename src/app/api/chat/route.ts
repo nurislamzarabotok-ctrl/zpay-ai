@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MultimodalMediaPart } from "@/lib/ai/directProviders";
 import { orchestratePrivateChat, ReasoningLevel } from "@/lib/ai/orchestrator";
+import { ActiveSkillPayload } from "@/lib/skills/catalog";
 import { OverpayApiError } from "@/lib/overpay/client";
 import {
   checkRateLimit,
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
       reasoningLevel?: ReasoningLevel;
       attachments?: Array<{ name: string; content: string }>;
       mediaParts?: Array<{ mimeType?: string; dataBase64?: string; label?: string }>;
+      activeSkills?: Array<{ id?: string; name?: string; instruction?: string }>;
       useAmazonSearch?: boolean;
       useWebSearch?: boolean;
       useFileGenerator?: boolean;
@@ -105,6 +107,20 @@ export async function POST(req: NextRequest) {
         });
       }
     }
+    const activeSkills: ActiveSkillPayload[] = [];
+    if (Array.isArray(body.activeSkills)) {
+      for (const rawSkill of body.activeSkills.slice(0, 6)) {
+        const sName = typeof rawSkill?.name === "string" ? rawSkill.name.trim().slice(0, 64) : "";
+        const sInstr =
+          typeof rawSkill?.instruction === "string" ? rawSkill.instruction.trim().slice(0, 1000) : "";
+        if (!sName || !sInstr) continue;
+        activeSkills.push({
+          id: typeof rawSkill?.id === "string" ? rawSkill.id.slice(0, 64) : `skill_${activeSkills.length}`,
+          name: sName,
+          instruction: sInstr,
+        });
+      }
+    }
     const useAmazonSearch = Boolean(body.useAmazonSearch);
 
     const result = await orchestratePrivateChat({
@@ -112,6 +128,7 @@ export async function POST(req: NextRequest) {
       messages,
       attachments,
       mediaParts,
+      activeSkills,
       requestedModel,
       reasoningLevel,
       mode: body.mode || "general",

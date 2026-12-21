@@ -39,6 +39,7 @@ import {
   searchOverpayShopCatalog,
 } from "@/lib/overpay/client";
 import { ChatTurnMessage } from "@/lib/security/guard";
+import { ActiveSkillPayload } from "@/lib/skills/catalog";
 
 export type ReasoningLevel = "low" | "medium" | "high";
 
@@ -47,6 +48,7 @@ export interface OrchestratorInput {
   messages: ChatTurnMessage[];
   attachments: Array<{ name: string; content: string }>;
   mediaParts?: MultimodalMediaPart[];
+  activeSkills?: ActiveSkillPayload[];
   requestedModel: string;
   reasoningLevel: ReasoningLevel;
   mode: string;
@@ -81,7 +83,7 @@ const TOTAL_DEADLINE_MS = 48_000;
 
 const MODE_PROMPTS: Record<string, string> = {
   general:
-    "You are ZPayAI, a private zero-retention AI workspace agent powered by shielded Zcash & Overpay. Reply in the user's exact language (Russian, English, or Kazakh). Be concise, accurate, and practical. NEVER invent or guess Markdown image URLs (![...](https://...)) from memory — ZPayAI automatically renders verified photos when available.",
+    "You are ZPayAI, a senior private AI assistant powered by shielded Zcash & Overpay. Always reply in the user's exact language (Russian, English, or Kazakh). Be sharp, well-structured, and practical: lead with the direct answer, use crisp Markdown headings/bullets when helpful, and avoid generic filler or unnecessary disclaimers. If files, photos, or video frames from this chat are provided, use them directly across follow-up questions and NEVER ask the user to re-upload them. NEVER invent or guess Markdown image URLs (![...](https://...)) from memory — ZPayAI automatically renders verified photos when available.",
   "privacy-code-audit":
     "You are a senior Zcash & security engineer. Reply in the user's language. Identify security/privacy flaws with concrete fixed code.",
   "contract-redflag":
@@ -634,6 +636,13 @@ export async function orchestratePrivateChat(
   }
 
   let systemPrompt = MODE_PROMPTS[input.mode] || MODE_PROMPTS.general;
+  const activeSkills = (input.activeSkills || []).slice(0, 6);
+  if (activeSkills.length > 0) {
+    const skillLines = activeSkills
+      .map((s) => `- [${s.name}]: ${s.instruction}`)
+      .join("\n");
+    systemPrompt += `\n\nACTIVE USER SKILLS (YOU MUST STRICTLY APPLY EVERY RULE BELOW IN THIS REPLY):\n${skillLines}`;
+  }
   if (input.useFileGenerator) {
     systemPrompt += STRUCTURED_AGENT_RULES;
   }
@@ -645,6 +654,16 @@ export async function orchestratePrivateChat(
   }
 
   const preSteps: AgentStepTrace[] = [];
+  if (activeSkills.length > 0) {
+    preSteps.push({
+      step: 1,
+      name: `Skills (${activeSkills.map((s) => s.name).join(", ").slice(0, 64)})`,
+      listingId: "active-skills",
+      orderId: `sk_${Date.now().toString(36)}`,
+      costCents: 0,
+      status: "completed",
+    });
+  }
   let refinedPrompt: string | null = null;
   let extraCostCents = 0;
   let effectivePrompt = lastUserPrompt;

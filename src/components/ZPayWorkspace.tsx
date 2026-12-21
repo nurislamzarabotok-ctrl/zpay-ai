@@ -34,6 +34,7 @@ import {
   Sun,
   Trash2,
   Wallet,
+  Wand2,
   X,
 } from "lucide-react";
 import {
@@ -64,9 +65,24 @@ import {
   ZPaySettings,
 } from "@/lib/settings/store";
 import { MediaInlinePart, prepareUploadedMedia } from "@/lib/media/clientMedia";
+import {
+  AiSkill,
+  getBuiltinSkills,
+  getDefaultEnabledSkillIds,
+  loadSkillsState,
+  saveSkillsState,
+} from "@/lib/skills/catalog";
+import {
+  clearAllChatAssets,
+  deleteChatAssets,
+  loadChatAssets,
+  PersistedChatAttachment,
+  saveChatAssets,
+} from "@/lib/storage/chatMediaDb";
 import { AmbientBackground } from "./AmbientBackground";
 import { FullscreenArtifactModal } from "./FullscreenArtifactModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { SkillsModal } from "./SkillsModal";
 import {
   AgentActivityItem,
   RightTabKind,
@@ -174,6 +190,7 @@ interface ChatMessageItem {
   content: string;
   attachmentName?: string;
   attachmentSizeKb?: number;
+  attachmentPreview?: string;
   model?: string;
   chargedCents?: number;
   elapsedMs?: number;
@@ -325,11 +342,22 @@ export default function ZPayWorkspace() {
   const [useFileGenerator, setUseFileGenerator] = useState<boolean>(true);
   const [activityLog, setActivityLog] = useState<AgentActivityItem[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
-  const [openModal, setOpenModal] = useState<"help" | "privacy" | "settings" | "styling" | null>(null);
+  const [openModal, setOpenModal] = useState<
+    "help" | "privacy" | "settings" | "styling" | "skills" | null
+  >(null);
   const [fullscreenArtifact, setFullscreenArtifact] = useState<ArtifactFile | null>(null);
   const [preparingMedia, setPreparingMedia] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [draggingPane, setDraggingPane] = useState<"sidebar" | "browser" | null>(null);
+
+  // Per-chat persisted attachments (photos, video frames, docs) remembered across follow-ups!
+  const [chatAttachments, setChatAttachments] = useState<PersistedChatAttachment[]>([]);
+
+  // Active AI Skills (built-in + custom)
+  const [enabledSkillIds, setEnabledSkillIds] = useState<string[]>(() =>
+    getDefaultEnabledSkillIds()
+  );
+  const [customSkills, setCustomSkills] = useState<AiSkill[]>([]);
 
   // Local AES-256-GCM Vault state (No-Account Password Lock!)
   const [vaultEnabled, setVaultEnabled] = useState<boolean>(false);
@@ -428,10 +456,15 @@ export default function ZPayWorkspace() {
     setSettings(loaded);
     setSelectedModel(loaded.defaultModel);
     setReasoningLevel(loaded.reasoningLevel || "medium");
-    setIsPrivateChat(loaded.defaultChatPrivacy === "private");
+    // All new chats are open & saved locally by default; user toggles "Private" explicitly for ephemeral RAM mode
+    setIsPrivateChat(false);
     setPaymentMode(loaded.defaultNetwork);
     setUseAmazonSearch(loaded.autoAmazonMode);
     setResolvedTheme(applySettingsToDocument(loaded));
+
+    const loadedSkills = loadSkillsState();
+    setEnabledSkillIds(loadedSkills.enabledIds);
+    setCustomSkills(loadedSkills.customSkills);
 
     try {
       const savedLocale = localStorage.getItem("zpayai_locale");
@@ -596,6 +629,11 @@ export default function ZPayWorkspace() {
       if (privateFlag || nextMessages.length === 0) return;
       const firstUser = nextMessages.find((m) => m.role === "user")?.content || "New chat";
       const title = firstUser.replace(/\s+/g, " ").trim().slice(0, 42);
+      const slimMessages = nextMessages.map((m) =>
+        m.attachmentPreview && m.attachmentPreview.length > 24_000
+          ? { ...m, attachmentPreview: undefined }
+          : m
+      );
       setSavedChats((prev) => {
         const filtered = prev.filter((c) => c.id !== threadId);
         const updated: SavedChatThread[] = [
@@ -603,7 +641,7 @@ export default function ZPayWorkspace() {
             id: threadId,
             title: title || "Chat",
             updatedAt: new Date().toISOString(),
-            messages: nextMessages,
+            messages: slimMessages,
           },
           ...filtered,
         ].slice(0, 30);
@@ -617,14 +655,21 @@ export default function ZPayWorkspace() {
   const handleToggleCurrentChatPrivacy = (makePrivate: boolean) => {
     setIsPrivateChat(makePrivate);
     if (makePrivate) {
-      // Remove from saved list if switched to Private (RAM-only)
+      // Switch to Private (RAM-only, auto-deleted on close): remove from saved chats & IndexedDB
       setSavedChats((prev) => {
         const next = prev.filter((c) => c.id !== activeChatId);
         void saveChatsToStorage(next, vaultKey);
         return next;
       });
-    } else if (messages.length > 0) {
+      void deleteChatAssets(activeChatId);
+    } else if (messages.length > 0 || studioFiles.length > 0 || chatAttachments.length > 0) {
       syncThreadIfSaved(activeChatId, messages, false);
+      void saveChatAssets({
+        chatId: activeChatId,
+        updatedAt: Date.now(),
+        studioFiles,
+        attachments: chatAttachments,
+      });
     }
   };
 
@@ -634,10 +679,30 @@ export default function ZPayWorkspace() {
     setIsPrivateChat(false);
     setActiveTab("workspace");
     setErrorBanner(null);
+    setAttachedFile(null);
+
+    // Restore this chat's persisted Studio files & media/attachments from IndexedDB!
+    const fromMsgs = new Map<string, ArtifactFile>();
+    for (const m of thread.messages) {
+      for (const art of m.artifacts || []) {
+        fromMsgs.set(art.path, art);
+      }
+    }
+    void loadChatAssets(thread.id).then((assets) => {
+      const mergedStudio = new Map(fromMsgs);
+      for (const f of assets?.studioFiles || []) {
+        mergedStudio.set(f.path, f);
+      }
+      const nextFiles = Array.from(mergedStudio.values());
+      setStudioFiles(nextFiles);
+      setSelectedStudioPath(nextFiles[0]?.path ?? null);
+      setChatAttachments(assets?.attachments || []);
+    });
   };
 
   const handleDeleteSavedChat = (threadId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    void deleteChatAssets(threadId);
     setSavedChats((prev) => {
       const next = prev.filter((c) => c.id !== threadId);
       void saveChatsToStorage(next, vaultKey);
@@ -646,24 +711,95 @@ export default function ZPayWorkspace() {
     if (threadId === activeChatId) {
       setActiveChatId(`chat_${Date.now()}`);
       setMessages([]);
+      setStudioFiles([]);
+      setSelectedStudioPath(null);
+      setChatAttachments([]);
     }
   };
 
   const handleStartNewChat = (forcePrivate?: boolean) => {
+    // If leaving a Private chat, wipe its RAM state immediately
     setActiveChatId(`chat_${Date.now()}`);
     setMessages([]);
+    setStudioFiles([]);
+    setSelectedStudioPath(null);
+    setChatAttachments([]);
     setChatInput("");
     setAttachedFile(null);
     setChatMode("general");
     setUseAmazonSearch(settings.autoAmazonMode);
     setErrorBanner(null);
-    setIsPrivateChat(
-      forcePrivate !== undefined ? forcePrivate : settings.defaultChatPrivacy === "private"
-    );
+    setIsPrivateChat(Boolean(forcePrivate));
     setActiveTab("workspace");
     if (settings.autoFocusInput) {
       setTimeout(() => inputRef.current?.focus(), 60);
     }
+  };
+
+  // Auto-persist Studio files & per-chat attachments into IndexedDB for non-Private chats
+  useEffect(() => {
+    if (isPrivateChat) return;
+    if (studioFiles.length === 0 && chatAttachments.length === 0) return;
+    void saveChatAssets({
+      chatId: activeChatId,
+      updatedAt: Date.now(),
+      studioFiles,
+      attachments: chatAttachments,
+    });
+  }, [activeChatId, isPrivateChat, studioFiles, chatAttachments]);
+
+  // Built-in + Custom Skills helpers
+  const builtinSkills = getBuiltinSkills(locale);
+  const allSkills = [...customSkills, ...builtinSkills];
+  const activeSkillPayloads = allSkills
+    .filter((s) => enabledSkillIds.includes(s.id))
+    .map((s) => ({ id: s.id, name: s.name, instruction: s.instruction }));
+
+  const handleToggleSkill = (id: string) => {
+    setEnabledSkillIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      saveSkillsState({ enabledIds: next, customSkills });
+      return next;
+    });
+  };
+
+  const handleAddCustomSkill = (input: { name: string; description: string; instruction: string }) => {
+    const newSkill: AiSkill = {
+      id: `custom_${Date.now().toString(36)}`,
+      name: input.name,
+      description: input.description,
+      instruction: input.instruction,
+      category: "custom",
+      builtin: false,
+    };
+    const nextCustom = [newSkill, ...customSkills];
+    const nextEnabled = [...enabledSkillIds, newSkill.id];
+    setCustomSkills(nextCustom);
+    setEnabledSkillIds(nextEnabled);
+    saveSkillsState({ enabledIds: nextEnabled, customSkills: nextCustom });
+  };
+
+  const handleDeleteCustomSkill = (id: string) => {
+    const nextCustom = customSkills.filter((s) => s.id !== id);
+    const nextEnabled = enabledSkillIds.filter((x) => x !== id);
+    setCustomSkills(nextCustom);
+    setEnabledSkillIds(nextEnabled);
+    saveSkillsState({ enabledIds: nextEnabled, customSkills: nextCustom });
+  };
+
+  const handleRemoveChatAttachment = (attId: string) => {
+    setChatAttachments((prev) => {
+      const next = prev.filter((a) => a.id !== attId);
+      if (!isPrivateChat) {
+        void saveChatAssets({
+          chatId: activeChatId,
+          updatedAt: Date.now(),
+          studioFiles,
+          attachments: next,
+        });
+      }
+      return next;
+    });
   };
 
   // Vault Password Actions
@@ -693,11 +829,15 @@ export default function ZPayWorkspace() {
 
   const handleResetVault = () => {
     clearAllLocalVaultData();
+    void clearAllChatAssets();
     setVaultKey(null);
     setVaultEnabled(false);
     setVaultLocked(false);
     setSavedChats([]);
     setMessages([]);
+    setStudioFiles([]);
+    setSelectedStudioPath(null);
+    setChatAttachments([]);
   };
 
   const handleExportSavedChats = () => {
@@ -773,8 +913,10 @@ export default function ZPayWorkspace() {
     text: string;
     attachmentName?: string;
     attachmentSizeKb?: number;
+    attachmentPreview?: string;
     attachmentPayload?: { name: string; content: string };
     mediaParts?: MediaInlinePart[];
+    nextChatAttachments?: PersistedChatAttachment[];
     mode: string;
     enableAmazon: boolean;
     invoiceId: string;
@@ -788,11 +930,51 @@ export default function ZPayWorkspace() {
       content: args.text,
       attachmentName: args.attachmentName,
       attachmentSizeKb: args.attachmentSizeKb,
+      attachmentPreview: args.attachmentPreview,
     };
     const nextHistory = [...args.priorMessages, userMsg];
     setMessages(nextHistory);
     setSendingChat(true);
     setErrorBanner(null);
+
+    // Combine current turn attachment + persisted per-chat memory (photos, videos, text docs)
+    // so AI ALWAYS remembers uploaded media & files across follow-up turns in this chat!
+    const memoryPool = args.nextChatAttachments ?? chatAttachments;
+    const textAttachments: Array<{ name: string; content: string }> = [];
+    const seenTextNames = new Set<string>();
+    if (args.attachmentPayload) {
+      textAttachments.push(args.attachmentPayload);
+      seenTextNames.add(args.attachmentPayload.name);
+    }
+    for (let i = memoryPool.length - 1; i >= 0 && textAttachments.length < 3; i--) {
+      const item = memoryPool[i];
+      if (item.kind === "text" && item.content && !seenTextNames.has(item.name)) {
+        textAttachments.push({ name: item.name, content: item.content });
+        seenTextNames.add(item.name);
+      }
+    }
+
+    const combinedMediaParts: MediaInlinePart[] = [];
+    let mediaCharBudget = 0;
+    const pushMedia = (parts?: MediaInlinePart[]) => {
+      if (!parts) return;
+      for (const mp of parts) {
+        if (combinedMediaParts.length >= 8) break;
+        if (mediaCharBudget + mp.dataBase64.length > 3_500_000) continue;
+        mediaCharBudget += mp.dataBase64.length;
+        combinedMediaParts.push(mp);
+      }
+    };
+    pushMedia(args.mediaParts);
+    if (combinedMediaParts.length === 0) {
+      // Carry forward the most recent saved photos/video frames from this chat automatically!
+      for (let i = memoryPool.length - 1; i >= 0 && combinedMediaParts.length < 8; i--) {
+        const item = memoryPool[i];
+        if (item.mediaParts && item.mediaParts.length > 0) {
+          pushMedia(item.mediaParts);
+        }
+      }
+    }
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 62_000);
@@ -805,8 +987,9 @@ export default function ZPayWorkspace() {
           invoiceId: args.invoiceId,
           sessionToken: args.sessionToken || sessionToken,
           messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          attachments: args.attachmentPayload ? [args.attachmentPayload] : [],
-          mediaParts: args.mediaParts && args.mediaParts.length > 0 ? args.mediaParts : undefined,
+          attachments: textAttachments,
+          mediaParts: combinedMediaParts.length > 0 ? combinedMediaParts : undefined,
+          activeSkills: activeSkillPayloads,
           model: selectedModel,
           reasoningLevel,
           mode: args.mode,
@@ -949,7 +1132,8 @@ export default function ZPayWorkspace() {
 
     if (!visibleText) return;
 
-    // Keep raw file content OUT of the visible chat bubble — pass cleanly via attachmentPayload / mediaParts!
+    // Keep raw file content OUT of the visible chat bubble — save into per-chat memory (IndexedDB)
+    // so AI remembers this photo/video/document across ALL follow-up questions in this chat!
     const attachmentPayload =
       attachedFile && !attachedFile.mediaParts?.length
         ? { name: attachedFile.name, content: attachedFile.content }
@@ -961,6 +1145,32 @@ export default function ZPayWorkspace() {
     const fileSizeKb =
       attachedFile?.sizeKb ??
       (attachedFile ? Math.max(1, Math.round(attachedFile.content.length / 1024)) : undefined);
+    const filePreview = attachedFile?.imagePreview;
+
+    let updatedChatAttachments = chatAttachments;
+    if (attachedFile) {
+      const isVid = Boolean(
+        attachedFile.mediaParts?.some(
+          (m) => m.mimeType.startsWith("video/") || /video frame/i.test(m.label || "")
+        )
+      );
+      const newEntry: PersistedChatAttachment = {
+        id: `att_${Date.now().toString(36)}`,
+        name: attachedFile.name,
+        kind: attachedFile.mediaParts?.length ? (isVid ? "video" : "image") : "text",
+        content: attachedFile.content,
+        sizeKb: fileSizeKb,
+        previewDataUrl: attachedFile.imagePreview,
+        mediaBadge: attachedFile.mediaBadge,
+        mediaParts: attachedFile.mediaParts,
+        addedAt: Date.now(),
+      };
+      updatedChatAttachments = [
+        ...chatAttachments.filter((a) => a.name !== newEntry.name),
+        newEntry,
+      ].slice(-12);
+      setChatAttachments(updatedChatAttachments);
+    }
 
     if (!overridePrompt) setChatInput("");
     setAttachedFile(null);
@@ -970,8 +1180,10 @@ export default function ZPayWorkspace() {
         text: visibleText,
         attachmentName: fileLabel,
         attachmentSizeKb: fileSizeKb,
+        attachmentPreview: filePreview,
         attachmentPayload,
         mediaParts: mediaPartsPayload,
+        nextChatAttachments: updatedChatAttachments,
         mode: chatMode,
         enableAmazon: useAmazonSearch,
         invoiceId: sessionInvoice.invoice.invoiceId,
@@ -1618,8 +1830,22 @@ export default function ZPayWorkspace() {
 
           {/* Bottom Controls: Styling + Settings + Theme + Language + Help/Privacy */}
           <div className="shrink-0 space-y-2 border-t border-[var(--border-main)] pt-3">
-            {/* Dedicated Styling Studio Button + Full Settings Button */}
+            {/* Dedicated Skills + Styling Studio + Full Settings Buttons */}
             <div className="space-y-0.5">
+              <button
+                onClick={() => setOpenModal("skills")}
+                className="flex w-full items-center justify-between gap-2 rounded-full px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-pill-active)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Wand2 className="h-4 w-4 text-[var(--accent-gold)]" />
+                  <span>{locale === "ru" ? "Скиллы" : locale === "kz" ? "Дағдылар" : "Skills"}</span>
+                </span>
+                {enabledSkillIds.length > 0 && (
+                  <span className="rounded-full bg-[var(--accent-gold-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)]">
+                    {enabledSkillIds.length}
+                  </span>
+                )}
+              </button>
               <button
                 onClick={() => setOpenModal("styling")}
                 className="flex w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-pill-active)]"
@@ -1782,32 +2008,30 @@ export default function ZPayWorkspace() {
               <span>{t.sidebar.newChat}</span>
             </button>
 
-            {/* Per-Chat Privacy Mode Toggle inside Mobile Drawer */}
+            {/* Single Clean Private (Ephemeral RAM) Toggle inside Mobile Drawer */}
             <div className="mb-3 shrink-0 space-y-2 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-2.5">
-              <div className="grid grid-cols-2 rounded-full bg-[var(--bg-subtle)] p-0.5 text-[11.5px]">
-                <button
-                  onClick={() => handleToggleCurrentChatPrivacy(true)}
-                  className={`inline-flex items-center justify-center gap-1 rounded-full py-1.5 font-medium transition ${
-                    isPrivateChat
-                      ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
+              <button
+                onClick={() => handleToggleCurrentChatPrivacy(!isPrivateChat)}
+                className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[12px] font-semibold transition ${
+                  isPrivateChat
+                    ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
+                    : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
                   <EyeOff className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{ex.privateMode}</span>
-                </button>
-                <button
-                  onClick={() => handleToggleCurrentChatPrivacy(false)}
-                  className={`inline-flex items-center justify-center gap-1 rounded-full py-1.5 font-medium transition ${
-                    !isPrivateChat
-                      ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{ex.savedMode}</span>
-                </button>
-              </div>
+                  <span>
+                    {locale === "ru"
+                      ? "Приватный чат (автоудаление)"
+                      : locale === "kz"
+                        ? "Құпия чат (авто-өшіру)"
+                        : "Private chat (auto-delete)"}
+                  </span>
+                </span>
+                <span className="font-mono text-[10.5px] uppercase opacity-80">
+                  {isPrivateChat ? "ON" : "OFF"}
+                </span>
+              </button>
               {sessionUnlocked && (
                 <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
                   <span className="inline-flex items-center gap-1.5 font-medium text-[var(--accent-green)]">
@@ -1875,26 +2099,38 @@ export default function ZPayWorkspace() {
 
             {/* Bottom Controls: Styling, Settings, Theme, Language, Help/Privacy */}
             <div className="shrink-0 space-y-2.5 border-t border-[var(--border-main)] pt-3">
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setOpenModal("skills");
+                  }}
+                  className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2 py-1.5 text-[12px] font-medium text-[var(--text-primary)]"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+                  <span className="truncate">
+                    {locale === "ru" ? "Скиллы" : locale === "kz" ? "Дағды" : "Skills"}
+                  </span>
+                </button>
                 <button
                   onClick={() => {
                     setMobileMenuOpen(false);
                     setOpenModal("styling");
                   }}
-                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)]"
+                  className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2 py-1.5 text-[12px] font-medium text-[var(--text-primary)]"
                 >
                   <Palette className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
-                  <span>{ex.styling}</span>
+                  <span className="truncate">{ex.styling}</span>
                 </button>
                 <button
                   onClick={() => {
                     setMobileMenuOpen(false);
                     setOpenModal("settings");
                   }}
-                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)]"
+                  className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2 py-1.5 text-[12px] font-medium text-[var(--text-primary)]"
                 >
                   <Settings className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                  <span>{ex.settings}</span>
+                  <span className="truncate">{ex.settings}</span>
                 </button>
               </div>
 
@@ -2030,36 +2266,34 @@ export default function ZPayWorkspace() {
               <span className="truncate text-[14.5px] font-bold tracking-tight">ZPayAI</span>
             </button>
 
-            {/* Per-Chat Mode Toggle: Private (RAM) vs Saved */}
+            {/* Clean Single "Private" Button (All normal chats auto-save locally; Private auto-deletes on close!) */}
             {activeTab === "workspace" && (
               <div className="hidden min-w-0 items-center gap-1.5 md:flex">
-                <div
-                  title={isPrivateChat ? ex.privateHint : ex.savedHint}
-                  className="inline-flex shrink-0 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] p-0.5 text-[11px]"
+                <button
+                  onClick={() => handleToggleCurrentChatPrivacy(!isPrivateChat)}
+                  title={
+                    isPrivateChat
+                      ? locale === "ru"
+                        ? "Приватный режим включён: чат и файлы только в RAM, удалятся при закрытии"
+                        : "Private mode ON: chat & media stay in RAM and auto-delete on close"
+                      : locale === "ru"
+                        ? "Включить приватный режим (автоудаление при закрытии)"
+                        : "Switch to Private ephemeral mode (auto-deletes on close)"
+                  }
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-semibold transition ${
+                    isPrivateChat
+                      ? "border-[var(--text-primary)] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] shadow-xs"
+                      : "border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
                 >
-                  <button
-                    onClick={() => handleToggleCurrentChatPrivacy(true)}
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${
-                      isPrivateChat
-                        ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <EyeOff className="h-3 w-3 shrink-0" />
-                    <span className={browserOpen ? "hidden 2xl:inline" : ""}>{ex.privateMode}</span>
-                  </button>
-                  <button
-                    onClick={() => handleToggleCurrentChatPrivacy(false)}
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${
-                      !isPrivateChat
-                        ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)]"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <HardDrive className="h-3 w-3 shrink-0" />
-                    <span className={browserOpen ? "hidden 2xl:inline" : ""}>{ex.savedMode}</span>
-                  </button>
-                </div>
+                  <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {locale === "ru" ? "Приватный" : locale === "kz" ? "Құпия" : "Private"}
+                  </span>
+                  {isPrivateChat && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-gold)]" />
+                  )}
+                </button>
 
                 {sessionUnlocked && (
                   <>
@@ -2232,19 +2466,26 @@ export default function ZPayWorkspace() {
                     >
                       {msg.role === "user" ? (
                         <div className="max-w-[90%] rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[14px] leading-relaxed sm:max-w-[85%] sm:rounded-3xl sm:px-4 sm:py-3">
-                            {msg.attachmentName && (
-                              <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                                <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
-                                <span>{msg.attachmentName}</span>
-                                {msg.attachmentSizeKb && (
-                                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                                    · {msg.attachmentSizeKb} KB
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            <div className="whitespace-pre-wrap">{msg.content}</div>
-                          </div>
+                          {msg.attachmentPreview && (
+                            <img
+                              src={msg.attachmentPreview}
+                              alt={msg.attachmentName || "Attached media"}
+                              className="mb-2 max-h-44 rounded-xl border border-[var(--border-main)] object-cover"
+                            />
+                          )}
+                          {msg.attachmentName && (
+                            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                              <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
+                              <span>{msg.attachmentName}</span>
+                              {msg.attachmentSizeKb && (
+                                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                  · {msg.attachmentSizeKb} KB
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                        </div>
                         ) : (
                           <div className="w-full space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3152,6 +3393,46 @@ export default function ZPayWorkspace() {
                     : "border-[var(--border-strong)]"
                 }`}
               >
+                {/* Persisted Per-Chat Media & File Memory Strip (AI remembers these across follow-ups!) */}
+                {chatAttachments.length > 0 && !attachedFile && (
+                  <div className="no-scrollbar mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 text-[11px]">
+                    <span className="shrink-0 font-medium text-[var(--text-muted)]">
+                      {locale === "ru"
+                        ? "В памяти чата:"
+                        : locale === "kz"
+                          ? "Чат жадында:"
+                          : "In chat memory:"}
+                    </span>
+                    {chatAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] py-0.5 pr-1.5 pl-1.5 text-[11px]"
+                      >
+                        {att.previewDataUrl ? (
+                          <img
+                            src={att.previewDataUrl}
+                            alt={att.name}
+                            className="h-4 w-4 rounded-full object-cover"
+                          />
+                        ) : (
+                          <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
+                        )}
+                        <span className="max-w-[110px] truncate font-medium text-[var(--text-primary)]">
+                          {att.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveChatAttachment(att.id)}
+                          aria-label={`Remove ${att.name} from chat memory`}
+                          className="rounded-full p-0.5 text-[var(--text-muted)] hover:text-red-500"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {preparingMedia && (
                   <div className="mb-1.5 flex items-center gap-2 rounded-xl bg-[var(--accent-gold-soft)]/50 px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)]">
                     <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent-gold)]" />
@@ -3304,6 +3585,24 @@ export default function ZPayWorkspace() {
                         </button>
                       ))}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setOpenModal("skills")}
+                      title={locale === "ru" ? "Скиллы ИИ" : locale === "kz" ? "ЖИ дағдылары" : "AI Skills"}
+                      aria-label={locale === "ru" ? "Скиллы ИИ" : "AI Skills"}
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-full border text-[11.5px] font-medium transition sm:w-auto sm:px-2.5 ${
+                        enabledSkillIds.length > 0
+                          ? "border-[var(--accent-gold)]/70 bg-[var(--accent-gold-soft)]/55 text-[var(--text-primary)]"
+                          : "border-[var(--border-main)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+                      <span className="hidden sm:inline">
+                        {locale === "ru" ? "Скиллы" : locale === "kz" ? "Дағды" : "Skills"}
+                        {enabledSkillIds.length > 0 ? ` (${enabledSkillIds.length})` : ""}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
@@ -3683,6 +3982,21 @@ export default function ZPayWorkspace() {
           </div>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* AI SKILLS MANAGER MODAL (Built-in + Custom Skills)                    */}
+      {/* ===================================================================== */}
+      <SkillsModal
+        open={openModal === "skills"}
+        locale={locale}
+        builtinSkills={builtinSkills}
+        customSkills={customSkills}
+        enabledIds={enabledSkillIds}
+        onToggleSkill={handleToggleSkill}
+        onAddCustomSkill={handleAddCustomSkill}
+        onDeleteCustomSkill={handleDeleteCustomSkill}
+        onClose={() => setOpenModal(null)}
+      />
 
       {/* ===================================================================== */}
       {/* FULLSCREEN VIEWER FOR GAMES, HTML APPS, DOCS & CODE                   */}
