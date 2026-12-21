@@ -20,11 +20,13 @@ import {
   executeOpenRouterDirect,
   isGeminiDirectConfigured,
   isOpenRouterConfigured,
+  MultimodalMediaPart,
 } from "@/lib/ai/directProviders";
 import {
   AgentStepTrace,
   buildOverpayAmazonUrl,
   executeOverpayInferenceOrder,
+  extractMaxBudgetUsd,
   extractSearchQuery,
   getModelSpec,
   isOverpayConfigured,
@@ -34,6 +36,7 @@ import {
   OverpayOrderResult,
   RecommendedProduct,
   runOverpayAmazonSearch,
+  searchOverpayShopCatalog,
 } from "@/lib/overpay/client";
 import { ChatTurnMessage } from "@/lib/security/guard";
 
@@ -43,6 +46,7 @@ export interface OrchestratorInput {
   invoiceId: string;
   messages: ChatTurnMessage[];
   attachments: Array<{ name: string; content: string }>;
+  mediaParts?: MultimodalMediaPart[];
   requestedModel: string;
   reasoningLevel: ReasoningLevel;
   mode: string;
@@ -286,56 +290,122 @@ async function runResilientInference(args: {
 async function runShoppingOrchestration(args: {
   userPrompt: string;
   history: ChatTurnMessage[];
+  mediaParts?: MultimodalMediaPart[];
+  byok?: DirectProviderKeys;
   requestedModel: string;
   spendAuthorizationId?: string;
   sessionId: string;
   deadlineMs: number;
 }): Promise<OverpayOrderResult> {
-  const searchQuery = extractSearchQuery(args.userPrompt);
+  const preSteps: AgentStepTrace[] = [];
+  let effectiveQuerySource = args.userPrompt;
+  const maxBudgetUsd = extractMaxBudgetUsd(args.userPrompt);
+
+  // 0. Visual Product Recognition: if user uploaded a photo/video in Amazon mode,
+  // Gemini 3.5 Vision identifies the exact product name for Overpay Shop + Amazon search!
+  if (args.mediaParts && args.mediaParts.length > 0 && isGeminiDirectConfigured(args.byok)) {
+    try {
+      const visRes = await executeGeminiDirect({
+        modelId: "direct:gemini-3.5-flash-lite",
+        systemPrompt:
+          "Identify the exact commercial product shown in the photo or video frames. Output ONLY a concise 2-5 word English Amazon search query (e.g. 'Sony WH-CH520 wireless headphones' or 'Logitech MX Master 3S mouse').",
+        messages: [
+          {
+            role: "user",
+            content: args.userPrompt || "Identify the product shown so I can buy it on Amazon.",
+          },
+        ],
+        mediaParts: args.mediaParts,
+        reasoningLevel: "low",
+        maxOutputTokens: 120,
+        byok: args.byok,
+        timeoutMs: 10_000,
+      });
+      const identified = visRes.output.replace(/["'`\n]/g, " ").trim().slice(0, 60);
+      if (identified.length >= 3) {
+        effectiveQuerySource = identified;
+        preSteps.push({
+          step: 1,
+          name: `Vision Product Detector ("${identified}")`,
+          listingId: "vision-product-detector",
+          orderId: visRes.orderId,
+          costCents: 0,
+          status: "completed",
+        });
+      }
+    } catch {
+      // Fall back to text query
+    }
+  }
+
+  const searchQuery = extractSearchQuery(effectiveQuerySource) || "headphones";
   let products: RecommendedProduct[] = [];
-  let searchStepName = `Overpay Amazon Search ("${searchQuery}")`;
+  let searchStepName = `Overpay Shop Catalog ("${searchQuery}")`;
   let searchCostCents = 0;
-  let searchOrderId = `web_amz_${Date.now()}`;
+  let searchOrderId = `shop_${Date.now()}`;
   let rawSearchOutput = "";
 
-  try {
-    const searchRes = await runOverpayAmazonSearch(searchQuery, 15_000);
-    products = searchRes.products || [];
-    searchCostCents = searchRes.chargedCents;
-    searchOrderId = searchRes.orderId;
-    rawSearchOutput = searchRes.output;
-  } catch {
-    searchStepName = `Live Amazon Fallback ("${searchQuery}")`;
-    const queryWords = searchQuery
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((w) => w.length >= 3);
-    const ddgHits = await searchDuckDuckGo(`amazon.com/dp ${searchQuery}`, "duckduckgo");
-    const seen = new Set<string>();
+  // Run Official Overpay Shop Catalog (instant 0.4s, 800+ live Amazon items shipped by Overpay for ZEC!)
+  // in parallel with Paid Overpay Amazon Search ($0.03, 6.5s tight cap so slow worker never stalls chat)
+  const [shopSettled, paidSettled] = await Promise.allSettled([
+    searchOverpayShopCatalog(searchQuery, maxBudgetUsd),
+    isOverpayConfigured()
+      ? runOverpayAmazonSearch(searchQuery, 6_500)
+      : Promise.reject(new Error("no_overpay")),
+  ]);
+
+  const seenKeys = new Set<string>();
+  const addUnique = (list: RecommendedProduct[]) => {
+    for (const p of list) {
+      const key = (p.asin || p.title).toLowerCase().trim();
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      products.push(p);
+      if (products.length >= 6) break;
+    }
+  };
+
+  if (paidSettled.status === "fulfilled" && (paidSettled.value.products || []).length > 0) {
+    addUnique(paidSettled.value.products || []);
+    searchStepName = `Overpay Amazon Search ("${searchQuery}")`;
+    searchCostCents = paidSettled.value.chargedCents;
+    searchOrderId = paidSettled.value.orderId;
+    rawSearchOutput = paidSettled.value.output;
+  }
+
+  if (shopSettled.status === "fulfilled" && shopSettled.value.products.length > 0) {
+    addUnique(shopSettled.value.products);
+    if (searchCostCents === 0) {
+      searchStepName = `Overpay Live Shop ("${shopSettled.value.matchedQuery}" · ${shopSettled.value.totalMatches} items)`;
+    }
+  }
+
+  // If fewer than 2 real items found (very niche item), supplement via clean DuckDuckGo Amazon /dp/ lookup
+  if (products.length < 2) {
+    const ddgHits = await searchDuckDuckGo(`site:amazon.com/dp ${searchQuery}`, "duckduckgo");
+    const ddgProducts: RecommendedProduct[] = [];
     for (const hit of ddgHits) {
       const m = hit.url.match(/\/dp\/([A-Z0-9]{10})/i);
       if (!m) continue;
       const asin = m[1].toUpperCase();
-      if (seen.has(asin)) continue;
-      const hay = `${hit.title} ${hit.snippet}`.toLowerCase();
-      if (queryWords.length > 0 && !queryWords.some((w) => hay.includes(w))) continue;
-      seen.add(asin);
       const priceMatch = `${hit.title} ${hit.snippet}`.match(/\$\d[\d,]*(?:\.\d{2})?/);
-      products.push({
+      ddgProducts.push({
         title:
           hit.title.replace(/\s*[-:|]\s*Amazon\.com.*$/i, "").trim() ||
           `Amazon Product (${asin})`,
         price: priceMatch ? priceMatch[0] : undefined,
         ...buildOverpayAmazonUrl(asin),
       });
-      if (products.length >= 4) break;
+      if (ddgProducts.length >= 4) break;
     }
-    if (products.length === 0) {
-      products.push({
-        title: `Search "${searchQuery}" on Amazon via Overpay`,
-        ...buildOverpayAmazonUrl(searchQuery),
-      });
-    }
+    addUnique(ddgProducts);
+  }
+
+  if (products.length === 0) {
+    products.push({
+      title: `Search "${searchQuery}" on Amazon via Overpay`,
+      ...buildOverpayAmazonUrl(searchQuery),
+    });
   }
 
   const catalogDigest =
@@ -343,7 +413,7 @@ async function runShoppingOrchestration(args: {
       ? products
           .map(
             (p, idx) =>
-              `${idx + 1}. ${p.title} | Price: ${p.price || "Check Overpay"} | Rating: ${p.rating || "N/A"} | ASIN: ${p.asin || "search"}`
+              `${idx + 1}. ${p.title} | Price: ${p.price || "Check Overpay"} | Rating: ${p.rating || "N/A"} | Buy URL: ${p.overpayBuyUrl}`
           )
           .join("\n")
       : rawSearchOutput.slice(0, 2200);
@@ -353,6 +423,15 @@ async function runShoppingOrchestration(args: {
     heavyTask: false,
   });
 
+  const stepSearch: AgentStepTrace = {
+    step: preSteps.length + 1,
+    name: searchStepName,
+    listingId: OVERPAY_AMAZON_SEARCH_LISTING_ID,
+    orderId: searchOrderId,
+    costCents: searchCostCents,
+    status: "completed",
+  };
+
   try {
     const analysisRes = await runResilientInference({
       attemptQueue,
@@ -361,14 +440,14 @@ async function runShoppingOrchestration(args: {
       spendAuthorizationId: args.spendAuthorizationId,
       sessionId: args.sessionId,
       deadlineMs: args.deadlineMs,
-      perAttemptCapMs: 25_000,
+      perAttemptCapMs: 22_000,
       systemPrompt:
-        "You are ZPayAI Private Shopping Concierge powered by Overpay & Zcash. Given live Amazon listings, write a concise Markdown comparison table (Product, Price, Best For) and a clear #1 recommendation in the exact language of the user. Clickable private Zcash checkout cards appear directly below your answer.",
+        "You are ZPayAI Private Shopping Concierge powered by Overpay & Zcash. Given the live Amazon/Overpay product listings below, write a clean Markdown comparison table (Product | Price | Best For) and a clear #1 recommendation in the exact language of the user. If the user mentioned a lower budget than the top Overpay listings, note the closest match honestly while highlighting the real listed products. Clickable private Zcash checkout cards appear directly below your answer.",
       messages: [
         ...args.history.slice(0, -1).slice(-4),
         {
           role: "user",
-          content: `User request: ${args.userPrompt}\n\nLive Amazon catalog for "${searchQuery}":\n${catalogDigest}`,
+          content: `User request: ${args.userPrompt}\n\nLive Overpay / Amazon catalog for "${searchQuery}"${maxBudgetUsd ? ` (user budget: ~$${maxBudgetUsd})` : ""}:\n${catalogDigest}`,
         },
       ],
     });
@@ -379,31 +458,28 @@ async function runShoppingOrchestration(args: {
       chargedCents: totalCost,
       products,
       agentSteps: [
-        {
-          step: 1,
-          name: searchStepName,
-          listingId: OVERPAY_AMAZON_SEARCH_LISTING_ID,
-          orderId: searchOrderId,
-          costCents: searchCostCents,
-          status: "completed",
-        },
-        ...(analysisRes.agentSteps || []).map((s, idx) => ({ ...s, step: idx + 2 })),
+        ...preSteps,
+        stepSearch,
+        ...(analysisRes.agentSteps || []).map((s, idx) => ({
+          ...s,
+          step: preSteps.length + idx + 2,
+        })),
       ],
     };
   } catch {
     const fallbackMd = [
-      `### Private Amazon Results for "${searchQuery}"`,
+      `### Live Overpay & Amazon Results for "${searchQuery}"`,
       ``,
       ...products.map((p, i) => `${i + 1}. **${p.title}** ${p.price ? `— ${p.price}` : ""}`),
       ``,
-      `Click any card below to pay privately in Zcash via Overpay.`,
+      `Click any card below to preview or pay privately in Zcash via Overpay.`,
     ].join("\n");
 
     return {
       orderId: searchOrderId,
       fulfillmentStatus: "delivered",
       output: fallbackMd,
-      model: "overpay/amazon-product-search",
+      model: "overpay/shop-catalog",
       usage: { products_found: products.length },
       chargedCents: searchCostCents,
       releasedCents: 0,
@@ -411,16 +487,7 @@ async function runShoppingOrchestration(args: {
       allowanceLeftCents: null,
       liveOverpay: true,
       products,
-      agentSteps: [
-        {
-          step: 1,
-          name: searchStepName,
-          listingId: OVERPAY_AMAZON_SEARCH_LISTING_ID,
-          orderId: searchOrderId,
-          costCents: searchCostCents,
-          status: "completed",
-        },
-      ],
+      agentSteps: [...preSteps, stepSearch],
     };
   }
 }
@@ -532,11 +599,15 @@ export async function orchestratePrivateChat(
     );
   const heavyTask = isHeavyBuildPrompt(lastUserPrompt) || isFollowUpUpgrade;
   const hasAttachment = input.attachments.length > 0;
+  const mediaParts = input.mediaParts || [];
+  const hasMedia = mediaParts.length > 0;
 
   if (input.useAmazonSearch) {
     const shopRes = await runShoppingOrchestration({
       userPrompt: lastUserPrompt,
       history: input.messages,
+      mediaParts,
+      byok: input.byok,
       requestedModel: input.requestedModel,
       spendAuthorizationId: input.spendAuthorizationId,
       sessionId: input.invoiceId,
@@ -614,7 +685,7 @@ export async function orchestratePrivateChat(
 
   // 2. Private HD Photo Gallery Search (when user asks to show/send photos!)
   let chatImages: PrivateImageResult[] = [];
-  if (!hasAttachment && isPhotoRequestPrompt(lastUserPrompt)) {
+  if (!hasAttachment && !hasMedia && isPhotoRequestPrompt(lastUserPrompt)) {
     try {
       chatImages = await searchPrivateImages(lastUserPrompt);
       if (chatImages.length > 0) {
@@ -635,10 +706,11 @@ export async function orchestratePrivateChat(
   // 2b. Private Web Search (skipped on pure coding/3D builds, photo requests, or uploaded files!)
   let webSources: Array<{ title: string; url: string; snippet: string }> = [];
   const autoSearchTriggered =
-    !heavyTask && !hasAttachment && chatImages.length === 0 && shouldAutoWebSearch(lastUserPrompt);
+    !heavyTask && !hasAttachment && !hasMedia && chatImages.length === 0 && shouldAutoWebSearch(lastUserPrompt);
   const runWeb =
     !heavyTask &&
     !hasAttachment &&
+    !hasMedia &&
     chatImages.length === 0 &&
     (autoSearchTriggered || (input.useWebSearch && input.reasoningLevel !== "low"));
 
@@ -671,11 +743,61 @@ export async function orchestratePrivateChat(
     }
   }
 
+  const isDirectGeminiReq = input.requestedModel.startsWith("direct:");
+  const isOpenRouterReq = input.requestedModel.startsWith("or:");
+  const directVisionHandled = hasMedia && hasGemini && (input.requestedModel === "auto" || isDirectGeminiReq);
+
+  // 2c. Multimodal Vision Orchestrator Stage 1:
+  // If user attached a photo or video AND chose a non-Gemini model (Overpay GPT/Claude/Llama/OpenRouter),
+  // Gemini 3.5 Vision analyzes the visual media first and feeds the structured breakdown to the chosen model!
+  let visionBridgeSummary = "";
+  if (hasMedia && hasGemini && !directVisionHandled) {
+    try {
+      const bridgeRes = await executeGeminiDirect({
+        modelId: "direct:gemini-3.5-flash-lite",
+        systemPrompt:
+          "You are ZPayAI Vision Analyzer (Stage 1 of a multi-model orchestrator). Carefully inspect the attached photo or video/keyframes and produce a thorough, factual breakdown: describe all visual details, transcribe any visible text/code/errors verbatim (OCR), and if video frames with timestamps are provided, summarize the timeline chronologically. Write clearly so Stage 2 AI can answer or build from your notes.",
+        messages: [
+          {
+            role: "user",
+            content: `User's goal: ${effectivePrompt}\nProvide the complete visual analysis for Stage 2.`,
+          },
+        ],
+        mediaParts,
+        reasoningLevel: "low",
+        maxOutputTokens: 2048,
+        byok: input.byok,
+        timeoutMs: Math.min(18_000, deadlineMs - Date.now() - 12_000),
+      });
+      visionBridgeSummary = bridgeRes.output;
+      const isVid = mediaParts.some((m) => m.mimeType.startsWith("video/") || /video frame/i.test(m.label || ""));
+      preSteps.push({
+        step: preSteps.length + 1,
+        name: isVid
+          ? `Vision Video Analyzer (${mediaParts.length} part${mediaParts.length > 1 ? "s" : ""})`
+          : `Vision Photo Analyzer (Gemini 3.5)`,
+        listingId: "multimodal-vision-orchestrator",
+        orderId: bridgeRes.orderId,
+        costCents: 0,
+        status: "completed",
+      });
+    } catch {
+      // Non-blocking
+    }
+  }
+
   // 3. Enrich final turn (keep uploaded file body hidden from visible chat bubble!)
   const enrichedMessages: ChatTurnMessage[] = [...input.messages];
   const turnParts: string[] = [effectivePrompt];
   if (attachmentBlock) {
     turnParts.push(`[User uploaded file contents]:\n${attachmentBlock}`);
+  }
+  if (visionBridgeSummary) {
+    turnParts.push(`[Stage 1 Vision Analysis of user's attached photo/video]:\n${visionBridgeSummary}`);
+  } else if (hasMedia && !hasGemini) {
+    turnParts.push(
+      "[Note: Visual media was attached, but Gemini Vision is not configured on this instance. Tell the user to configure GEMINI_API_KEY in Settings → Models for full photo/video vision analysis.]"
+    );
   }
   if (chatImages.length > 0) {
     turnParts.push(
@@ -694,12 +816,36 @@ export async function orchestratePrivateChat(
     content: turnParts.join("\n\n").slice(0, 16_000),
   };
 
-  // 4. Primary Multi-Provider Execution (Direct 65K Gemini / OpenRouter / Overpay + Automatic Turbo Failover)
+  // 4. Primary Multi-Provider Execution (Multimodal Vision / Direct 65K Gemini / OpenRouter / Overpay)
   let mainRes: OverpayOrderResult;
-  const isDirectGeminiReq = input.requestedModel.startsWith("direct:");
-  const isOpenRouterReq = input.requestedModel.startsWith("or:");
 
-  if (isDirectGeminiReq) {
+  if (directVisionHandled) {
+    const isVid = mediaParts.some((m) => m.mimeType.startsWith("video/") || /video frame/i.test(m.label || ""));
+    mainRes = await executeGeminiDirect({
+      modelId: isDirectGeminiReq ? input.requestedModel : "direct:gemini-3.5-flash-lite",
+      systemPrompt:
+        systemPrompt +
+        (isVid
+          ? "\nYou are inspecting a user-uploaded video (or timestamped keyframes extracted from it). Analyze actions, visuals, on-screen text, and timeline accurately in the user's language."
+          : "\nYou are inspecting a user-uploaded photo/screenshot. Analyze visual details, text/OCR, code, or UI accurately in the user's language."),
+      messages: enrichedMessages,
+      mediaParts,
+      reasoningLevel: input.reasoningLevel,
+      maxOutputTokens: heavyTask ? 16384 : 8192,
+      byok: input.byok,
+      timeoutMs: Math.min(38_000, deadlineMs - Date.now() - 1_500),
+    });
+    preSteps.push({
+      step: preSteps.length + 1,
+      name: isVid
+        ? `Multimodal Video Vision (${mediaParts.length} part${mediaParts.length > 1 ? "s" : ""})`
+        : "Multimodal Photo Vision (Gemini 3.5)",
+      listingId: "multimodal-vision-direct",
+      orderId: `vis_${Date.now().toString(36)}`,
+      costCents: 0,
+      status: "completed",
+    });
+  } else if (isDirectGeminiReq) {
     if (hasGemini) {
       mainRes = await executeGeminiDirect({
         modelId: input.requestedModel,

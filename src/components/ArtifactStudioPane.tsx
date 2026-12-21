@@ -14,6 +14,7 @@ import {
   Folder,
   FolderOpen,
   FolderUp,
+  Maximize2,
   Package,
   Plus,
   Send,
@@ -30,6 +31,7 @@ import {
   sanitizeArtifactPath,
 } from "@/lib/artifacts/parser";
 import { Locale } from "@/lib/i18n/translations";
+import { FullscreenArtifactModal } from "./FullscreenArtifactModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 
 interface ArtifactStudioPaneProps {
@@ -147,6 +149,7 @@ export function ArtifactStudioPane({
   const [copied, setCopied] = useState(false);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -484,6 +487,23 @@ export function ArtifactStudioPane({
                   </button>
 
                   <button
+                    onClick={() => setFullscreenOpen(true)}
+                    title={
+                      locale === "ru"
+                        ? "Открыть на весь экран"
+                        : locale === "kz"
+                          ? "Толық экранда ашу"
+                          : "Open fullscreen"
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 text-[var(--accent-gold)]" />
+                    <span className="hidden xl:inline">
+                      {locale === "ru" ? "Полный экран" : locale === "kz" ? "Толық экран" : "Fullscreen"}
+                    </span>
+                  </button>
+
+                  <button
                     onClick={() => downloadSingleArtifact(activeFile)}
                     title={c.downloadFile}
                     className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -581,6 +601,14 @@ export function ArtifactStudioPane({
           )}
         </div>
       )}
+
+      <FullscreenArtifactModal
+        file={fullscreenOpen ? activeFile : null}
+        locale={locale}
+        onUpdateContent={onUpdateFileContent}
+        onFixRuntimeError={onFixRuntimeError}
+        onClose={() => setFullscreenOpen(false)}
+      />
     </div>
   );
 }

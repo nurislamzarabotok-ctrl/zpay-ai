@@ -15,6 +15,7 @@ import {
   Globe,
   HardDrive,
   Lock,
+  Maximize2,
   Menu,
   MessageSquare,
   Moon,
@@ -62,7 +63,9 @@ import {
   ReasoningLevel,
   ZPaySettings,
 } from "@/lib/settings/store";
+import { MediaInlinePart, prepareUploadedMedia } from "@/lib/media/clientMedia";
 import { AmbientBackground } from "./AmbientBackground";
+import { FullscreenArtifactModal } from "./FullscreenArtifactModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import {
   AgentActivityItem,
@@ -323,6 +326,8 @@ export default function ZPayWorkspace() {
   const [activityLog, setActivityLog] = useState<AgentActivityItem[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [openModal, setOpenModal] = useState<"help" | "privacy" | "settings" | "styling" | null>(null);
+  const [fullscreenArtifact, setFullscreenArtifact] = useState<ArtifactFile | null>(null);
+  const [preparingMedia, setPreparingMedia] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [draggingPane, setDraggingPane] = useState<"sidebar" | "browser" | null>(null);
 
@@ -355,6 +360,8 @@ export default function ZPayWorkspace() {
     sha256Short: string;
     sizeKb?: number;
     imagePreview?: string;
+    mediaBadge?: string;
+    mediaParts?: MediaInlinePart[];
   } | null>(null);
 
   // Zcash Session + Overpay Spend Session unlock state
@@ -372,6 +379,7 @@ export default function ZPayWorkspace() {
     attachmentName?: string;
     attachmentSizeKb?: number;
     attachmentPayload?: { name: string; content: string };
+    mediaParts?: MediaInlinePart[];
     mode: string;
     enableAmazon: boolean;
   } | null>(null);
@@ -766,6 +774,7 @@ export default function ZPayWorkspace() {
     attachmentName?: string;
     attachmentSizeKb?: number;
     attachmentPayload?: { name: string; content: string };
+    mediaParts?: MediaInlinePart[];
     mode: string;
     enableAmazon: boolean;
     invoiceId: string;
@@ -797,6 +806,7 @@ export default function ZPayWorkspace() {
           sessionToken: args.sessionToken || sessionToken,
           messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
           attachments: args.attachmentPayload ? [args.attachmentPayload] : [],
+          mediaParts: args.mediaParts && args.mediaParts.length > 0 ? args.mediaParts : undefined,
           model: selectedModel,
           reasoningLevel,
           mode: args.mode,
@@ -939,11 +949,15 @@ export default function ZPayWorkspace() {
 
     if (!visibleText) return;
 
-    // Keep raw file content OUT of the visible chat bubble — pass cleanly via attachmentPayload!
-    const attachmentPayload = attachedFile
-      ? { name: attachedFile.name, content: attachedFile.content }
-      : undefined;
-    const fileLabel = attachedFile?.name;
+    // Keep raw file content OUT of the visible chat bubble — pass cleanly via attachmentPayload / mediaParts!
+    const attachmentPayload =
+      attachedFile && !attachedFile.mediaParts?.length
+        ? { name: attachedFile.name, content: attachedFile.content }
+        : undefined;
+    const mediaPartsPayload = attachedFile?.mediaParts;
+    const fileLabel = attachedFile?.mediaBadge
+      ? `${attachedFile.name} (${attachedFile.mediaBadge})`
+      : attachedFile?.name;
     const fileSizeKb =
       attachedFile?.sizeKb ??
       (attachedFile ? Math.max(1, Math.round(attachedFile.content.length / 1024)) : undefined);
@@ -957,6 +971,7 @@ export default function ZPayWorkspace() {
         attachmentName: fileLabel,
         attachmentSizeKb: fileSizeKb,
         attachmentPayload,
+        mediaParts: mediaPartsPayload,
         mode: chatMode,
         enableAmazon: useAmazonSearch,
         invoiceId: sessionInvoice.invoice.invoiceId,
@@ -972,6 +987,7 @@ export default function ZPayWorkspace() {
       attachmentName: fileLabel,
       attachmentSizeKb: fileSizeKb,
       attachmentPayload,
+      mediaParts: mediaPartsPayload,
       mode: chatMode,
       enableAmazon: useAmazonSearch,
     });
@@ -1044,6 +1060,7 @@ export default function ZPayWorkspace() {
           attachmentName: toSend.attachmentName,
           attachmentSizeKb: toSend.attachmentSizeKb,
           attachmentPayload: toSend.attachmentPayload,
+          mediaParts: toSend.mediaParts,
           mode: toSend.mode,
           enableAmazon: toSend.enableAmazon,
           invoiceId: sessionInvoice.invoice.invoiceId,
@@ -1130,30 +1147,52 @@ export default function ZPayWorkspace() {
       return;
     }
 
-    if (["png", "jpg", "jpeg", "webp"].includes(ext)) {
-      if (file.size > 4 * 1024 * 1024) {
-        setErrorBanner("Image exceeds 4 MB limit.");
+    if (["png", "jpg", "jpeg", "webp", "mp4", "webm", "mov", "m4v"].includes(ext)) {
+      const isVideo = ["mp4", "webm", "mov", "m4v"].includes(ext) || file.type.startsWith("video/");
+      const maxBytes = isVideo ? 150 * 1024 * 1024 : 15 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        setErrorBanner(
+          isVideo
+            ? locale === "ru"
+              ? "Видео превышает лимит 150 МБ."
+              : "Video exceeds the 150 MB limit."
+            : locale === "ru"
+              ? "Изображение превышает лимит 15 МБ."
+              : "Image exceeds the 15 MB limit."
+        );
         return;
       }
-      const dataUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.readAsDataURL(file);
-      });
-      const hash = await computeBrowserSha256(dataUrl.slice(0, 2000));
-      setAttachedFile({
-        name: file.name,
-        content: `[Image attached: ${file.name} (${Math.round(file.size / 1024)} KB, sha256:${hash.slice(
-          0,
-          12
-        )}) — previewed in File Studio]`,
-        sha256Short: hash.slice(0, 12),
-        imagePreview: dataUrl,
-      });
-      setStudioFiles((prev) => [
-        { path: safePath, content: dataUrl, language: "image", source: "user" },
-        ...prev.filter((f) => f.path !== safePath),
-      ]);
+      setPreparingMedia(true);
+      setErrorBanner(null);
+      try {
+        const prepared = await prepareUploadedMedia(file);
+        const hash = await computeBrowserSha256(prepared.previewDataUrl.slice(0, 2000));
+        setAttachedFile({
+          name: file.name,
+          content: `[${prepared.summaryBadge}]`,
+          sha256Short: hash.slice(0, 12),
+          sizeKb,
+          imagePreview: prepared.previewDataUrl,
+          mediaBadge: prepared.summaryBadge,
+          mediaParts: prepared.mediaParts,
+        });
+        if (!isVideo) {
+          setStudioFiles((prev) => [
+            { path: safePath, content: prepared.previewDataUrl, language: "image", source: "user" },
+            ...prev.filter((f) => f.path !== safePath),
+          ]);
+        }
+      } catch (err) {
+        setErrorBanner(
+          err instanceof Error
+            ? err.message
+            : locale === "ru"
+              ? "Не удалось обработать фото/видео в браузере."
+              : "Could not process photo/video in browser."
+        );
+      } finally {
+        setPreparingMedia(false);
+      }
       return;
     }
 
@@ -2408,6 +2447,26 @@ export default function ZPayWorkspace() {
                                         </div>
                                       </div>
                                       <div className="flex shrink-0 items-center gap-1">
+                                        <button
+                                          onClick={() => setFullscreenArtifact(art)}
+                                          title={
+                                            locale === "ru"
+                                              ? "Открыть на весь экран"
+                                              : locale === "kz"
+                                                ? "Толық экранда ашу"
+                                                : "Open fullscreen"
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-gold)]"
+                                        >
+                                          <Maximize2 className="h-3 w-3 text-[var(--accent-gold)]" />
+                                          <span className="hidden sm:inline">
+                                            {locale === "ru"
+                                              ? "Весь экран"
+                                              : locale === "kz"
+                                                ? "Толық"
+                                                : "Full"}
+                                          </span>
+                                        </button>
                                         {(art.language === "html" || art.language === "svg") && (
                                           <button
                                             onClick={() => {
@@ -3093,6 +3152,19 @@ export default function ZPayWorkspace() {
                     : "border-[var(--border-strong)]"
                 }`}
               >
+                {preparingMedia && (
+                  <div className="mb-1.5 flex items-center gap-2 rounded-xl bg-[var(--accent-gold-soft)]/50 px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)]">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent-gold)]" />
+                    <span>
+                      {locale === "ru"
+                        ? "Обработка фото/видео в RAM..."
+                        : locale === "kz"
+                          ? "Фото/видео RAM-да өңделуде..."
+                          : "Preparing photo/video in RAM..."}
+                    </span>
+                  </div>
+                )}
+
                 {attachedFile && (
                   <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11.5px] sm:mb-2 sm:px-3">
                     <div className="flex min-w-0 items-center gap-2">
@@ -3100,15 +3172,21 @@ export default function ZPayWorkspace() {
                         <img
                           src={attachedFile.imagePreview}
                           alt={attachedFile.name}
-                          className="h-7 w-7 shrink-0 rounded-md object-cover"
+                          className="h-8 w-8 shrink-0 rounded-md object-cover"
                         />
                       ) : (
                         <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-green)]" />
                       )}
                       <span className="truncate font-medium">{attachedFile.name}</span>
-                      <span className="hidden font-mono text-[10.5px] text-[var(--text-muted)] sm:inline">
-                        sha256:{attachedFile.sha256Short}…
-                      </span>
+                      {attachedFile.mediaBadge ? (
+                        <span className="shrink-0 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-soft)]/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)]">
+                          {attachedFile.mediaBadge}
+                        </span>
+                      ) : (
+                        <span className="hidden font-mono text-[10.5px] text-[var(--text-muted)] sm:inline">
+                          sha256:{attachedFile.sha256Short}…
+                        </span>
+                      )}
                     </div>
                     <button
                       onClick={() => setAttachedFile(null)}
@@ -3150,7 +3228,7 @@ export default function ZPayWorkspace() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,.docx,.txt,.md,.json,.csv,.tsv,.html,.css,.js,.jsx,.ts,.tsx,.py,.sol,.rs,.sql,.log,.png,.jpg,.jpeg,.webp"
+                      accept=".pdf,.docx,.txt,.md,.json,.csv,.tsv,.html,.css,.js,.jsx,.ts,.tsx,.py,.sol,.rs,.sql,.log,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.m4v,image/*,video/*"
                       onChange={handleFileAttach}
                       className="hidden"
                     />
@@ -3408,14 +3486,23 @@ export default function ZPayWorkspace() {
             setStudioFiles((prev) => prev.filter((f) => f.path !== path))
           }
           onSendFileToChat={(file) => {
+            const imgB64 =
+              file.language === "image" && file.content.startsWith("data:image/")
+                ? file.content.slice(file.content.indexOf(",") + 1)
+                : null;
             setAttachedFile({
               name: file.path,
               content: file.language === "image" ? `[Image: ${file.path}]` : file.content.slice(0, 7000),
               sha256Short: "studio",
               sizeKb: Math.max(1, Math.round(file.content.length / 1024)),
               imagePreview: file.language === "image" ? file.content : undefined,
+              mediaBadge: imgB64 ? "Photo · Studio" : undefined,
+              mediaParts: imgB64
+                ? [{ mimeType: "image/jpeg", dataBase64: imgB64, label: `Studio Image: ${file.path}` }]
+                : undefined,
             });
             setActiveTab("workspace");
+            setBrowserOpen(false);
             setTimeout(() => inputRef.current?.focus(), 60);
           }}
           onFixRuntimeError={(file, errorText) => {
@@ -3596,6 +3683,37 @@ export default function ZPayWorkspace() {
           </div>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* FULLSCREEN VIEWER FOR GAMES, HTML APPS, DOCS & CODE                   */}
+      {/* ===================================================================== */}
+      <FullscreenArtifactModal
+        file={fullscreenArtifact}
+        locale={locale}
+        onUpdateContent={(path, nextContent) => {
+          setFullscreenArtifact((prev) =>
+            prev && prev.path === path ? { ...prev, content: nextContent } : prev
+          );
+          setStudioFiles((prev) =>
+            prev.map((f) => (f.path === path ? { ...f, content: nextContent } : f))
+          );
+        }}
+        onFixRuntimeError={(file, errorText) => {
+          setAttachedFile({
+            name: file.path,
+            content: file.content.slice(0, 7000),
+            sha256Short: "studio",
+            sizeKb: Math.max(1, Math.round(file.content.length / 1024)),
+          });
+          setActiveTab("workspace");
+          void handleSendMessage(
+            locale === "ru"
+              ? `Исправь ошибку запуска в файле ${file.path}: "${errorText}". Верни полный рабочий исправленный файл через :::file path="${file.path}".`
+              : `Fix this runtime error in ${file.path}: "${errorText}". Return the complete fixed file via :::file path="${file.path}".`
+          );
+        }}
+        onClose={() => setFullscreenArtifact(null)}
+      />
 
       {/* ===================================================================== */}
       {/* DEDICATED LIVE STYLING STUDIO DRAWER                                  */}

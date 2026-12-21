@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { MultimodalMediaPart } from "@/lib/ai/directProviders";
 import { orchestratePrivateChat, ReasoningLevel } from "@/lib/ai/orchestrator";
 import { OverpayApiError } from "@/lib/overpay/client";
 import {
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
       locale?: string;
       reasoningLevel?: ReasoningLevel;
       attachments?: Array<{ name: string; content: string }>;
+      mediaParts?: Array<{ mimeType?: string; dataBase64?: string; label?: string }>;
       useAmazonSearch?: boolean;
       useWebSearch?: boolean;
       useFileGenerator?: boolean;
@@ -86,12 +88,30 @@ export async function POST(req: NextRequest) {
         : "medium";
     const locale = body.locale === "ru" || body.locale === "kz" ? body.locale : "en";
     const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 3) : [];
+    const allowedMediaMime = /^(image\/(jpeg|png|webp)|video\/(mp4|webm|quicktime))$/i;
+    const mediaParts: MultimodalMediaPart[] = [];
+    let totalMediaChars = 0;
+    if (Array.isArray(body.mediaParts)) {
+      for (const raw of body.mediaParts.slice(0, 8)) {
+        const mime = typeof raw?.mimeType === "string" ? raw.mimeType.trim().toLowerCase() : "";
+        const data = typeof raw?.dataBase64 === "string" ? raw.dataBase64.trim() : "";
+        if (!allowedMediaMime.test(mime) || !data || data.length < 32) continue;
+        if (totalMediaChars + data.length > 3_900_000) break;
+        totalMediaChars += data.length;
+        mediaParts.push({
+          mimeType: mime,
+          dataBase64: data,
+          label: typeof raw?.label === "string" ? raw.label.slice(0, 140) : undefined,
+        });
+      }
+    }
     const useAmazonSearch = Boolean(body.useAmazonSearch);
 
     const result = await orchestratePrivateChat({
       invoiceId,
       messages,
       attachments,
+      mediaParts,
       requestedModel,
       reasoningLevel,
       mode: body.mode || "general",

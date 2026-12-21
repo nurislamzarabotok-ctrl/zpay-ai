@@ -665,39 +665,171 @@ export function buildOverpayAmazonUrl(
   return { asin, amazonUrl, overpayBuyUrl };
 }
 
+export function extractMaxBudgetUsd(userPrompt: string): number | null {
+  const m =
+    userPrompt.match(/(?:under|below|max|budget|до|меньше|дешевле)\s*\$?\s*(\d{2,5})/i) ||
+    userPrompt.match(/\$\s*(\d{2,5})\b/) ||
+    userPrompt.match(/(\d{2,5})\s*(?:dollars|usd|bucks|доллар\w*)/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) && val >= 5 && val <= 20000 ? val : null;
+}
+
 export function extractSearchQuery(userPrompt: string): string {
   const noUrls = userPrompt.replace(/https?:\/\/\S+/g, " ");
-  const latinTokens = noUrls.match(/[A-Za-z0-9][A-Za-z0-9\-+.#]*/g) || [];
-  const usefulLatin = latinTokens.filter(
-    (tok) => tok.length >= 2 && !/^(ai|zec|usd|ru|kz|en)$/i.test(tok)
-  );
-  if (usefulLatin.length >= 1 && /[^\x00-\x7F]/.test(noUrls)) {
-    return usefulLatin.join(" ").slice(0, 64).trim();
-  }
-
   const ruToEn: Array<[RegExp, string]> = [
-    [/наушник|құлаққап/i, "wireless headphones"],
-    [/клавиатур|пернетақта/i, "mechanical keyboard"],
-    [/мышк|мышь|тінтуір/i, "wireless mouse"],
-    [/ноутбук/i, "laptop"],
-    [/монитор/i, "4k monitor"],
-    [/микрофон/i, "usb microphone"],
-    [/веб.?камер|камера/i, "webcam 4k"],
-    [/кошел|әмиян|аппаратн.*ключ/i, "hardware security key"],
-    [/зарядк|пауэрбанк|powerbank/i, "usb-c power bank"],
-    [/телефон|смартфон/i, "smartphone"],
+    [/наушник|құлаққап/i, "headphones"],
+    [/клавиатур|пернетақта/i, "keyboard"],
+    [/мышк|мышь|тінтуір/i, "mouse"],
+    [/ноутбук|макбук/i, "laptop"],
+    [/монитор/i, "monitor"],
+    [/микрофон/i, "microphone"],
+    [/веб.?камер|камера/i, "camera"],
+    [/часы|смарт.?час|сағат/i, "watch"],
+    [/кошел|әмиян|аппаратн.*ключ/i, "hardware wallet"],
+    [/зарядк|пауэрбанк|powerbank/i, "charger"],
+    [/телефон|смартфон|айфон/i, "phone"],
+    [/колонк|динамик/i, "speaker"],
+    [/рюкзак|сумк/i, "backpack"],
+    [/очки/i, "glasses"],
+    [/кофе/i, "coffee"],
   ];
-  if (/[^\x00-\x7F]/.test(noUrls)) {
+
+  const strippedEn = noUrls
+    .replace(/[«»"'`?!.,;:()$]/g, " ")
+    .replace(
+      /\b(find|search|show|give|recommend|compare|suggest|buy|get|me|some|the|best|top|good|great|cheap|affordable|nice|for|sale|budget|under|below|over|around|dollars|dollar|usd|bucks|amazon|overpay|zec|zcash|with|please|can|you|i|want|need|looking|to|a|an|of|in|on|under\d+)\b/gi,
+      " "
+    )
+    .replace(/\b\d+\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (/[^\x00-\x7F]/.test(strippedEn)) {
+    const latinTokens = strippedEn.match(/[A-Za-z][A-Za-z0-9\-+.#]*/g) || [];
+    const usefulLatin = latinTokens.filter(
+      (tok) => tok.length >= 2 && !/^(ai|zec|usd|ru|kz|en)$/i.test(tok)
+    );
+    if (usefulLatin.length >= 1) {
+      return usefulLatin.join(" ").slice(0, 56).trim();
+    }
     for (const [rx, en] of ruToEn) {
       if (rx.test(noUrls)) return en;
     }
   }
 
-  return noUrls
-    .replace(/[«»"'`?!.,;:()]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 64);
+  return (strippedEn || noUrls.replace(/[«»"'`?!.,;:()]/g, " ").replace(/\s+/g, " ").trim())
+    .slice(0, 56)
+    .trim();
+}
+
+/**
+ * Queries Overpay's official live agentic Shop catalog (`https://overpay.com/listings.md?q=...`)
+ * containing 800+ real Amazon products bought and shipped by Overpay for shielded ZEC.
+ */
+export async function searchOverpayShopCatalog(
+  rawQuery: string,
+  maxBudgetUsd: number | null = null
+): Promise<{ products: RecommendedProduct[]; totalMatches: number; matchedQuery: string }> {
+  const fetchListings = async (q: string): Promise<{ items: Array<RecommendedProduct & { priceNum: number | null; desc: string }>; total: number }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    try {
+      const res = await fetch(`https://overpay.com/listings.md?q=${encodeURIComponent(q)}`, {
+        headers: {
+          Accept: "text/markdown, text/plain",
+          "User-Agent": "ZPayAI/1.0 (https://zpay-ai.vercel.app)",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { items: [], total: 0 };
+      const md = await res.text();
+      const totalMatch = md.match(/Results for "[^"]*":\s*(\d+)\s*items/i);
+      const total = totalMatch ? Number(totalMatch[1]) : 0;
+
+      const blocks = md.split(/\n## /).slice(1);
+      const items: Array<RecommendedProduct & { priceNum: number | null; desc: string }> = [];
+      for (const block of blocks) {
+        const lines = block.split(/\r?\n/);
+        const title = (lines[0] || "").trim();
+        if (!title) continue;
+        const priceLine = block.match(/-\s*Price:\s*\$(\d+(?:,\d+)*(?:\.\d{1,2})?)/i);
+        const priceNum = priceLine ? Number(priceLine[1].replace(/,/g, "")) : null;
+        // Skip $1-$5 promo/raffle integer entries without decimals (not real retail Amazon prices)
+        if (priceNum !== null && priceNum <= 5 && !/\.\d{2}/.test(priceLine?.[1] || "")) {
+          continue;
+        }
+        const pageMatch = block.match(/-\s*Page:\s*(https:\/\/overpay\.com\/specials\/[^\s)]+)/i);
+        const slugMatch = block.match(/-\s*Item slug:\s*`([^`]+)`/i);
+        const pageUrl = pageMatch?.[1]?.trim();
+        const slug = slugMatch?.[1]?.trim() || "";
+        if (!pageUrl) continue;
+
+        const asinMatch = slug.match(/-(b0[a-z0-9]{8})$/i);
+        const asin = asinMatch ? asinMatch[1].toUpperCase() : slug.slice(-10).toUpperCase();
+        const amazonUrl = asinMatch
+          ? `https://www.amazon.com/dp/${asin}`
+          : pageUrl;
+        const desc = (lines[2] || "").trim().slice(0, 140);
+
+        items.push({
+          title,
+          asin,
+          price: priceNum !== null ? `$${priceNum.toFixed(2)}` : undefined,
+          priceNum,
+          desc,
+          amazonUrl,
+          overpayBuyUrl: pageUrl,
+        });
+      }
+      return { items, total };
+    } catch {
+      clearTimeout(timer);
+      return { items: [], total: 0 };
+    }
+  };
+
+  const cleaned = rawQuery.trim();
+  const words = cleaned.split(/\s+/).filter((w) => w.length >= 3);
+  const queriesToTry = [cleaned];
+  if (words.length >= 2) {
+    queriesToTry.push(words[words.length - 1]); // e.g. "wireless headphones" -> "headphones"
+    if (words[0] !== words[words.length - 1]) queriesToTry.push(words[0]);
+  }
+
+  let bestItems: Array<RecommendedProduct & { priceNum: number | null; desc: string }> = [];
+  let totalMatches = 0;
+  let matchedQuery = cleaned;
+
+  for (const q of queriesToTry) {
+    const res = await fetchListings(q);
+    if (res.items.length > bestItems.length) {
+      bestItems = res.items;
+      totalMatches = res.total || res.items.length;
+      matchedQuery = q;
+    }
+    if (bestItems.length >= 4) break;
+  }
+
+  if (maxBudgetUsd !== null && bestItems.length > 0) {
+    const underBudget = bestItems.filter(
+      (p) => p.priceNum !== null && p.priceNum <= maxBudgetUsd * 1.15
+    );
+    const overBudget = bestItems
+      .filter((p) => p.priceNum === null || p.priceNum > maxBudgetUsd * 1.15)
+      .sort((a, b) => (a.priceNum ?? 99999) - (b.priceNum ?? 99999));
+    bestItems = [...underBudget, ...overBudget];
+  }
+
+  const products: RecommendedProduct[] = bestItems.slice(0, 6).map(({ priceNum: _p, desc: _d, ...rest }) => {
+    void _p;
+    void _d;
+    return rest;
+  });
+
+  return { products, totalMatches, matchedQuery };
 }
 
 export function parseAmazonSearchProducts(rawOutput: unknown): RecommendedProduct[] {

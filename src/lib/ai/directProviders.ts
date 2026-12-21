@@ -6,6 +6,12 @@ export interface DirectProviderKeys {
   openrouterKey?: string;
 }
 
+export interface MultimodalMediaPart {
+  mimeType: string;
+  dataBase64: string;
+  label?: string;
+}
+
 export function resolveGeminiApiKey(byok?: DirectProviderKeys): string | null {
   const fromUser = byok?.geminiKey?.trim();
   if (fromUser && fromUser.length > 10) return fromUser;
@@ -62,14 +68,31 @@ async function callSingleGeminiModel(args: {
   modelName: string;
   systemPrompt: string;
   messages: ChatTurnMessage[];
+  mediaParts?: MultimodalMediaPart[];
   reasoningLevel: "low" | "medium" | "high";
   maxOutputTokens: number;
   timeoutMs: number;
 }): Promise<OverpayOrderResult> {
-  const contents = args.messages.map((m) => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: [{ text: m.content }],
-  }));
+  const contents = args.messages.map((m, idx) => {
+    const isLastUser = idx === args.messages.length - 1 && m.role === "user";
+    const parts: Array<Record<string, unknown>> = [];
+    if (isLastUser && args.mediaParts && args.mediaParts.length > 0) {
+      for (const mp of args.mediaParts) {
+        if (mp.label) parts.push({ text: `[${mp.label}]` });
+        parts.push({
+          inlineData: {
+            mimeType: mp.mimeType,
+            data: mp.dataBase64,
+          },
+        });
+      }
+    }
+    parts.push({ text: m.content });
+    return {
+      role: m.role === "assistant" ? "model" : "user",
+      parts,
+    };
+  });
 
   const generationConfig: Record<string, unknown> = {
     maxOutputTokens: Math.min(16384, args.maxOutputTokens),
@@ -203,6 +226,7 @@ export async function executeGeminiDirect(args: {
   modelId: string; // e.g. "direct:gemini-3.5-flash-lite" or "direct:gemini-3.5-flash"
   systemPrompt: string;
   messages: ChatTurnMessage[];
+  mediaParts?: MultimodalMediaPart[];
   reasoningLevel: "low" | "medium" | "high";
   maxOutputTokens?: number;
   byok?: DirectProviderKeys;
@@ -234,6 +258,7 @@ export async function executeGeminiDirect(args: {
         modelName,
         systemPrompt: args.systemPrompt,
         messages: args.messages,
+        mediaParts: args.mediaParts,
         reasoningLevel: args.reasoningLevel,
         maxOutputTokens,
         timeoutMs: args.timeoutMs ?? 55_000,
@@ -255,6 +280,7 @@ export async function executeGeminiDirect(args: {
       modelName: discovered,
       systemPrompt: args.systemPrompt,
       messages: args.messages,
+      mediaParts: args.mediaParts,
       reasoningLevel: args.reasoningLevel,
       maxOutputTokens,
       timeoutMs: args.timeoutMs ?? 45_000,
