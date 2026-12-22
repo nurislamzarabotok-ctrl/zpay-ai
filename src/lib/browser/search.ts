@@ -333,7 +333,7 @@ function transliterateCyrillic(input: string): string {
     .join("");
 }
 
-function extractPhotoKeywords(rawPrompt: string): {
+export function extractPhotoKeywords(rawPrompt: string): {
   original: string;
   english: string;
   latin: string;
@@ -342,22 +342,22 @@ function extractPhotoKeywords(rawPrompt: string): {
   const cleaned = rawPrompt
     .replace(/https?:\/\/\S+/g, " ")
     .replace(
-      /(?:^|\s)(отправь|покажи|пришли|скинь|найди|выдай|пожалуйста|мне|просто|фотографи[юияй]|фото|фотк[уи]|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|сурет\w*|жібер\w*|көрсет\w*|send|show|find|give|me|some|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|of|a|an|the)(?=\s|$|[.,!?])/gi,
+      /(?:^|\s)(отправь|отправьте|покажи|покажите|пришли|пришлите|скинь|скиньте|найди|найдите|выдай|пожалуйста|мне|просто|пару|несколько|хочу|увидеть|можешь|как|выглядит|выглядят|фотографи[юияй]|фото|фотк[уи]|фотку|фоток|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|реальны[хе]|из|интернета|сурет\w*|жібер\w*|көрсет\w*|тауып|бер|send|show|find|give|get|me|some|few|real|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|pic|pics|from|internet|web|what|does|look|like|of|a|an|the|muéstrame|fotos|imágenes|zeig|mir|bilder|montre|des|fotoğraf|göster|给我看|图片|照片)(?=\s|$|[.,!?])/gi,
       " "
     )
     .replace(/[«»"'`?!.,;:()]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 70);
+    .slice(0, 80);
 
   let english = cleaned;
   for (const [rx, en] of PHOTO_RU_KZ_TO_EN) {
-    if (rx.test(rawPrompt)) {
+    if (rx.test(rawPrompt) && cleaned.split(/\s+/).length <= 2) {
       english = en;
       break;
     }
   }
-  const original = cleaned || rawPrompt.slice(0, 50);
+  const original = cleaned || rawPrompt.slice(0, 60);
   const hasCyrillic = /[а-яёәғқңөұүһі]/i.test(original);
   const latin =
     english !== cleaned
@@ -371,6 +371,85 @@ function extractPhotoKeywords(rawPrompt: string): {
     latin: latin || original || "flowers",
     hasCyrillic,
   };
+}
+
+/**
+ * Live DuckDuckGo Image Search (zero cookies, zero tracking, 100+ real HD results for ANY topic/language!).
+ * Uses DDG's public i.js image index with fast Bing/DDG thumbnail CDN URLs + full source links.
+ */
+async function searchDuckDuckGoImages(query: string): Promise<PrivateImageResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const tokenRes = await fetch(
+      `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iax=images&ia=images`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    );
+    if (!tokenRes.ok) return [];
+    const html = await tokenRes.text();
+    const vqd =
+      html.match(/vqd=["']?([0-9a-zA-Z_-]+)["']?/)?.[1] ||
+      html.match(/vqd=([0-9-]+)/)?.[1] ||
+      "";
+    if (!vqd) return [];
+
+    const imgRes = await fetch(
+      `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(query)}&vqd=${encodeURIComponent(
+        vqd
+      )}&f=,,,&p=1`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Referer: "https://duckduckgo.com/",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    );
+    if (!imgRes.ok) return [];
+    const data = (await imgRes.json()) as {
+      results?: Array<{
+        title?: string;
+        image?: string;
+        thumbnail?: string;
+        url?: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+
+    const items: PrivateImageResult[] = [];
+    for (const r of data.results || []) {
+      const thumb = parseSafePublicHttpsUrl(r.thumbnail || r.image || "")?.toString();
+      const full = parseSafePublicHttpsUrl(r.image || r.url || r.thumbnail || "")?.toString();
+      if (!thumb || !full) continue;
+      if (/\.svg(\?|$)|favicon|sprite|placeholder/i.test(full)) continue;
+      if ((r.width && r.width < 180) || (r.height && r.height < 140)) continue;
+
+      items.push({
+        title: String(r.title || query).replace(/\s+/g, " ").trim().slice(0, 80),
+        imageUrl: thumb,
+        fullUrl: full,
+        source: "duckduckgo",
+      });
+      if (items.length >= 6) break;
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function searchWikipediaImages(
@@ -510,9 +589,8 @@ async function searchWikimediaImages(query: string): Promise<PrivateImageResult[
 }
 
 /**
- * Finds 3-4 real HD CC-licensed photos privately (no tracking, no API key needed)
- * via Wikipedia PageImages (RU/EN/KK) + Openverse + Wikimedia Commons so ANY Russian,
- * Kazakh, or English query ("МиГ-31", "тюльпаны", "Байконур", "Ferrari") displays crisp HD photos inline in chat!
+ * Finds 4 real HD photos privately (no tracking, no API key needed) for ANY topic in ANY language
+ * via DuckDuckGo Images (primary, 100+ real web results) + Wikipedia PageImages + Wikimedia + Openverse!
  */
 export async function searchPrivateImages(rawPrompt: string): Promise<PrivateImageResult[]> {
   const { original, english, latin, hasCyrillic } = extractPhotoKeywords(rawPrompt);
@@ -522,16 +600,19 @@ export async function searchPrivateImages(rawPrompt: string): Promise<PrivateIma
       ? "ru"
       : "en";
 
-  const [wikiRes, ovRes, wmRes] = await Promise.all([
+  const [ddgRes, wikiRes, ovRes, wmRes] = await Promise.all([
+    searchDuckDuckGoImages(original),
     searchWikipediaImages(original, wikiLang),
     searchOpenverseImages(latin),
     searchWikimediaImages(latin),
   ]);
 
   const ordered =
-    hasCyrillic && english === original
-      ? [...wikiRes, ...wmRes, ...ovRes]
-      : [...ovRes, ...wikiRes, ...wmRes];
+    ddgRes.length >= 2
+      ? [...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
+      : hasCyrillic && english === original
+        ? [...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
+        : [...ddgRes, ...ovRes, ...wikiRes, ...wmRes];
 
   const merged: PrivateImageResult[] = [];
   const seen = new Set<string>();
@@ -544,8 +625,11 @@ export async function searchPrivateImages(rawPrompt: string): Promise<PrivateIma
   }
 
   if (merged.length === 0) {
-    const fallbackEn = await searchWikipediaImages(latin, "en");
-    for (const item of fallbackEn) {
+    const [ddgLatin, fallbackEn] = await Promise.all([
+      searchDuckDuckGoImages(latin),
+      searchWikipediaImages(latin, "en"),
+    ]);
+    for (const item of [...ddgLatin, ...fallbackEn]) {
       if (seen.has(item.imageUrl)) continue;
       seen.add(item.imageUrl);
       merged.push(item);

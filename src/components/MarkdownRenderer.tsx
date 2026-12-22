@@ -88,7 +88,18 @@ function splitTableRow(line: string): string[] {
     .map((cell) => cell.trim());
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
+function toProxiedImageSrc(url: string): string {
+  if (url.startsWith("data:image/") || url.startsWith("/api/image-proxy")) return url;
+  return `/api/image-proxy?url=${encodeURIComponent(url)}`;
+}
+
+export function MarkdownRenderer({
+  content,
+  onOpenImage,
+}: {
+  content: string;
+  onOpenImage?: (src: string, title: string) => void;
+}) {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
   let i = 0;
@@ -103,25 +114,40 @@ export function MarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // Standalone safe HTTPS Markdown image: ![alt](https://...)
-    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)$/);
+    // Standalone safe HTTPS Markdown image: ![alt](https://...) OR standalone direct image URL (https://...jpg|png|webp)
+    const imgMatch =
+      trimmed.match(/^!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)$/) ||
+      trimmed.match(/^\[([^\]]+)\]\((https:\/\/[^\s)]+\.(?:jpe?g|png|webp)(?:\?[^\s)]*)?)\)$/i) ||
+      trimmed.match(/^(https:\/\/[^\s)]+\.(?:jpe?g|png|webp)(?:\?[^\s)]*)?)$/i);
     if (imgMatch) {
+      const altText = imgMatch.length >= 3 ? imgMatch[1] || "Image" : "Image";
+      const rawImgUrl = imgMatch.length >= 3 ? imgMatch[2] : imgMatch[1];
+      const proxied = toProxiedImageSrc(rawImgUrl);
       blocks.push(
-        <figure key={blockKey++} className="my-3 overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]">
-          <img
-            src={imgMatch[2]}
-            alt={imgMatch[1] || "Image"}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={(e) => {
-              const fig = e.currentTarget.closest("figure");
-              if (fig) fig.style.display = "none";
-            }}
-            className="max-h-[380px] w-full object-cover"
-          />
-          {imgMatch[1] && (
+        <figure
+          key={blockKey++}
+          className="my-3 overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)]"
+        >
+          <button
+            type="button"
+            onClick={() => onOpenImage?.(proxied, altText)}
+            className="block w-full text-left"
+          >
+            <img
+              src={proxied}
+              alt={altText}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                const fig = e.currentTarget.closest("figure");
+                if (fig) fig.style.display = "none";
+              }}
+              className="max-h-[380px] w-full object-cover transition duration-200 hover:scale-[1.01]"
+            />
+          </button>
+          {altText && altText !== "Image" && (
             <figcaption className="px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
-              {imgMatch[1]}
+              {altText}
             </figcaption>
           )}
         </figure>

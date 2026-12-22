@@ -31,6 +31,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Square,
   Sun,
   Trash2,
   Wallet,
@@ -204,6 +205,7 @@ interface ChatMessageItem {
   planSteps?: AgentPlanStep[];
   agentSteps?: AgentStepTrace[];
   receipt?: Record<string, unknown>;
+  streaming?: boolean;
 }
 
 interface SavedChatThread {
@@ -391,6 +393,25 @@ const EXTRA_LABELS: Record<
   },
 };
 
+function resolveChatImageSrc(url: string): string {
+  if (!url) return "";
+  if (url.startsWith("data:image/") || url.startsWith("/api/image-proxy")) return url;
+  return `/api/image-proxy?url=${encodeURIComponent(url)}`;
+}
+
+function stripLiveStreamText(raw: string): { text: string; writingFile: boolean } {
+  const withoutComplete = stripProtocolBlocksFromChat(raw);
+  const openFileIdx = withoutComplete.indexOf(":::file");
+  if (openFileIdx >= 0) {
+    return { text: withoutComplete.slice(0, openFileIdx).trim(), writingFile: true };
+  }
+  const openPlanIdx = withoutComplete.indexOf(":::plan");
+  if (openPlanIdx >= 0) {
+    return { text: withoutComplete.slice(0, openPlanIdx).trim(), writingFile: false };
+  }
+  return { text: withoutComplete, writingFile: false };
+}
+
 function formatUsd(cents: number | null | undefined): string {
   if (cents === null || cents === undefined) return "—";
   const dollars = cents / 100;
@@ -467,7 +488,10 @@ export default function ZPayWorkspace() {
   );
   const [useAmazonSearch, setUseAmazonSearch] = useState<boolean>(false);
   const [sendingChat, setSendingChat] = useState<boolean>(false);
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [thinkingSeconds, setThinkingSeconds] = useState<number>(0);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const userStoppedRef = useRef<boolean>(false);
   const [attachedFile, setAttachedFile] = useState<{
     name: string;
     content: string;
@@ -1049,9 +1073,18 @@ export default function ZPayWorkspace() {
       attachmentSizeKb: args.attachmentSizeKb,
       attachmentPreview: args.attachmentPreview,
     };
+    const streamMsgId = `a_${Date.now()}`;
+    const streamPlaceholder: ChatMessageItem = {
+      id: streamMsgId,
+      role: "assistant",
+      content: "",
+      images: [],
+      streaming: true,
+    };
     const nextHistory = [...args.priorMessages, userMsg];
-    setMessages(nextHistory);
+    setMessages([...nextHistory, streamPlaceholder]);
     setSendingChat(true);
+    setStreamStatus(null);
     setErrorBanner(null);
 
     // Combine current turn attachment + persisted per-chat memory (photos, videos, text docs)
@@ -1092,9 +1125,16 @@ export default function ZPayWorkspace() {
     }
 
     const controller = new AbortController();
+    chatAbortRef.current = controller;
+    userStoppedRef.current = false;
     const timeoutId = window.setTimeout(() => controller.abort(), 62_000);
+    let streamedRaw = "";
+    let streamedImages: Array<{ title: string; imageUrl: string; fullUrl: string; source: string }> = [];
+    let finalPayload: Record<string, unknown> | null = null;
+    let streamErrorText: string | null = null;
+
     try {
-      const res = await fetch("/api/chat", {
+      const res = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -1122,14 +1162,16 @@ export default function ZPayWorkspace() {
               : undefined,
         }),
       });
-      const rawText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-      } catch {
-        data = { error: `Unexpected server response (${res.status}). Please try again.` };
-      }
-      if (!res.ok || !String(data.output || "").trim()) {
+
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok || !res.body || !ct.includes("text/event-stream")) {
+        const rawText = await res.text();
+        let data: Record<string, unknown> = {};
+        try {
+          data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+        } catch {
+          data = { error: `Unexpected server response (${res.status}). Please try again.` };
+        }
         setMessages(args.priorMessages);
         setChatInput(args.text);
         setErrorBanner(
@@ -1143,6 +1185,83 @@ export default function ZPayWorkspace() {
         return;
       }
 
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = "";
+      let currentEvent = "message";
+
+      const handleSseLine = (line: string) => {
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+          return;
+        }
+        if (!line.startsWith("data:")) return;
+        const rawJson = line.slice(5).trim();
+        if (!rawJson) return;
+        try {
+          const payload = JSON.parse(rawJson) as Record<string, unknown>;
+          if (currentEvent === "status" && typeof payload.label === "string") {
+            setStreamStatus(payload.label);
+          } else if (currentEvent === "images" && Array.isArray(payload.images)) {
+            streamedImages = payload.images as Array<{
+              title: string;
+              imageUrl: string;
+              fullUrl: string;
+              source: string;
+            }>;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === streamMsgId ? { ...m, images: streamedImages } : m))
+            );
+          } else if (currentEvent === "delta" && typeof payload.text === "string") {
+            streamedRaw += payload.text;
+            const snapshot = streamedRaw;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === streamMsgId ? { ...m, content: snapshot } : m))
+            );
+          } else if (currentEvent === "done") {
+            finalPayload = payload;
+          } else if (currentEvent === "error" && typeof payload.error === "string") {
+            streamErrorText = payload.error;
+          }
+        } catch {
+          // ignore malformed partial frame
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        const lines = sseBuf.split("\n");
+        sseBuf = lines.pop() || "";
+        for (const rawLine of lines) {
+          handleSseLine(rawLine.trim());
+        }
+      }
+      if (sseBuf.trim()) handleSseLine(sseBuf.trim());
+
+      if (streamErrorText || !finalPayload) {
+        if (streamedRaw.trim()) {
+          const partialMsg: ChatMessageItem = {
+            id: streamMsgId,
+            role: "assistant",
+            content: streamedRaw.trim(),
+            images: streamedImages,
+            model: selectedModel,
+            streaming: false,
+          };
+          const partialHistory = [...nextHistory, partialMsg];
+          setMessages(partialHistory);
+          syncThreadIfSaved(activeChatId, partialHistory, isPrivateChat);
+        } else {
+          setMessages(args.priorMessages);
+          setChatInput(args.text);
+        }
+        if (streamErrorText) setErrorBanner(streamErrorText);
+        return;
+      }
+
+      const data = finalPayload as Record<string, unknown>;
       const incomingArtifacts: ArtifactFile[] = Array.isArray(data.artifacts)
         ? (data.artifacts as ArtifactFile[])
         : [];
@@ -1151,6 +1270,32 @@ export default function ZPayWorkspace() {
         : [];
       const incomingWebSources: Array<{ title: string; url: string; snippet: string }> =
         Array.isArray(data.webSources) ? data.webSources : [];
+      const incomingImages: Array<{ title: string; imageUrl: string; fullUrl: string; source: string }> =
+        Array.isArray(data.images) ? data.images : streamedImages;
+
+      // Save any AI-generated image into per-chat IndexedDB memory so follow-up turns remember it!
+      const generatedImgs = incomingImages.filter(
+        (img) => img.source.startsWith("ai-generated") && img.imageUrl.startsWith("data:image/")
+      );
+      if (generatedImgs.length > 0) {
+        const newEntries: PersistedChatAttachment[] = generatedImgs.map((img, idx) => {
+          const mime = img.imageUrl.match(/^data:(image\/[^;]+);base64,/i)?.[1] || "image/png";
+          const b64 = img.imageUrl.slice(img.imageUrl.indexOf(",") + 1);
+          const safeName = `ai_generated_${Date.now().toString(36)}_${idx}.${mime.includes("jpeg") ? "jpg" : "png"}`;
+          return {
+            id: `att_gen_${Date.now().toString(36)}_${idx}`,
+            name: safeName,
+            kind: "image",
+            content: `[AI Generated: ${img.title}]`,
+            sizeKb: Math.max(1, Math.round((b64.length * 0.75) / 1024)),
+            previewDataUrl: img.imageUrl,
+            mediaBadge: "AI Generated",
+            mediaParts: [{ mimeType: mime, dataBase64: b64, label: `AI Generated: ${img.title}` }],
+            addedAt: Date.now(),
+          };
+        });
+        setChatAttachments((prev) => [...prev, ...newEntries].slice(-60));
+      }
 
       if (incomingArtifacts.length > 0) {
         setStudioFiles((prev) => {
@@ -1188,48 +1333,74 @@ export default function ZPayWorkspace() {
       }
 
       const aiMsg: ChatMessageItem = {
-        id: `a_${Date.now()}`,
+        id: streamMsgId,
         role: "assistant",
-        content: String(data.output || ""),
+        content: String(data.output || streamedRaw || ""),
         model: String(data.model || selectedModel),
         chargedCents: typeof data.chargedCents === "number" ? data.chargedCents : 0,
         elapsedMs: typeof data.elapsedMs === "number" ? data.elapsedMs : undefined,
         refinedPrompt: typeof data.refinedPrompt === "string" ? data.refinedPrompt : null,
         liveOverpay: Boolean(data.liveOverpay),
         products: Array.isArray(data.products) ? data.products : [],
-        images: Array.isArray(data.images) ? data.images : [],
+        images: incomingImages,
         webSources: incomingWebSources,
         artifacts: incomingArtifacts,
         planSteps: incomingPlan,
         agentSteps: stepsList,
         receipt: data.receipt as Record<string, unknown> | undefined,
+        streaming: false,
       };
       const completedHistory = [...nextHistory, aiMsg];
       setMessages(completedHistory);
       syncThreadIfSaved(activeChatId, completedHistory, isPrivateChat);
       void loadStatus();
     } catch (e) {
-      setMessages(args.priorMessages);
-      setChatInput(args.text);
-      const isNetworkDrop =
-        e instanceof TypeError && /failed to fetch|networkerror/i.test(e.message);
-      const msg =
-        e instanceof Error && e.name === "AbortError"
-          ? locale === "ru"
-            ? "Превышено время ожидания. Кредиты Overpay возвращаются автоматически — попробуйте снова."
-            : "Request timed out. Unused Overpay credits are refunded automatically — please retry."
-          : isNetworkDrop
+      // If user clicked Stop and we already streamed partial text/images, KEEP them cleanly!
+      if (userStoppedRef.current && (streamedRaw.trim() || streamedImages.length > 0)) {
+        const stoppedMsg: ChatMessageItem = {
+          id: streamMsgId,
+          role: "assistant",
+          content: streamedRaw.trim() || (locale === "ru" ? "Генерация остановлена." : "Generation stopped."),
+          images: streamedImages,
+          model: selectedModel,
+          streaming: false,
+        };
+        const stoppedHistory = [...nextHistory, stoppedMsg];
+        setMessages(stoppedHistory);
+        syncThreadIfSaved(activeChatId, stoppedHistory, isPrivateChat);
+      } else if (userStoppedRef.current) {
+        setMessages(args.priorMessages);
+        setChatInput(args.text);
+      } else {
+        setMessages(args.priorMessages);
+        setChatInput(args.text);
+        const isNetworkDrop =
+          e instanceof TypeError && /failed to fetch|networkerror/i.test(e.message);
+        const msg =
+          e instanceof Error && e.name === "AbortError"
             ? locale === "ru"
-              ? "Соединение с сервером прервалось (таймаут шлюза). Нажмите Отправить ещё раз или выберите Gemini 3.5 Flash Lite."
-              : "Server connection timed out. Please retry or select Gemini 3.5 Flash Lite for instant 65K builds."
-            : e instanceof Error
-              ? e.message
-              : "Network error sending message.";
-      setErrorBanner(msg);
+              ? "Превышено время ожидания. Кредиты Overpay возвращаются автоматически — попробуйте снова."
+              : "Request timed out. Unused Overpay credits are refunded automatically — please retry."
+            : isNetworkDrop
+              ? locale === "ru"
+                ? "Соединение с сервером прервалось (таймаут шлюза). Нажмите Отправить ещё раз или выберите Gemini 3.5 Flash Lite."
+                : "Server connection timed out. Please retry or select Gemini 3.5 Flash Lite for instant 65K builds."
+              : e instanceof Error
+                ? e.message
+                : "Network error sending message.";
+        setErrorBanner(msg);
+      }
     } finally {
       window.clearTimeout(timeoutId);
+      chatAbortRef.current = null;
+      setStreamStatus(null);
       setSendingChat(false);
     }
+  };
+
+  const handleStopStreaming = () => {
+    userStoppedRef.current = true;
+    chatAbortRef.current?.abort();
   };
 
   const handleSendMessage = async (overridePrompt?: string) => {
@@ -2743,53 +2914,136 @@ export default function ZPayWorkspace() {
                             )}
 
                             <div className="theme-surface min-w-0 overflow-x-hidden break-words rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 sm:p-5">
-                              <MarkdownRenderer
-                                content={
-                                  stripProtocolBlocksFromChat(msg.content) ||
-                                  (msg.artifacts && msg.artifacts.length > 0
-                                    ? locale === "ru"
-                                      ? "Готово! Файлы собраны ниже — их можно скачать или запустить в 1 клик."
-                                      : locale === "kz"
-                                        ? "Дайын! Файлдар төменде — бір батырмамен жүктеңіз немесе іске қосыңыз."
-                                        : "Ready! Your files are packaged below for instant download or live preview."
-                                    : locale === "ru"
-                                      ? "Модель вернула пустой ответ — попробуйте переключить модель на Auto или Claude Haiku."
-                                      : locale === "kz"
-                                        ? "Модель бос жауап қайтарды — Auto немесе Claude Haiku таңдап көріңіз."
-                                        : "Model returned an empty reply — try switching to Auto or Claude Haiku.")
+                              {(() => {
+                                if (msg.streaming) {
+                                  const live = stripLiveStreamText(msg.content);
+                                  return (
+                                    <div className="space-y-2">
+                                      {live.text ? (
+                                        <MarkdownRenderer
+                                          content={live.text}
+                                          onOpenImage={openImageLightbox}
+                                        />
+                                      ) : (
+                                        <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+                                          <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent-gold)]" />
+                                          <span>{streamStatus || t.chat.sending}</span>
+                                        </div>
+                                      )}
+                                      {live.writingFile && (
+                                        <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-soft)]/50 px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)]">
+                                          <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent-gold)]" />
+                                          <span>
+                                            {locale === "ru"
+                                              ? "Собираю файл для Studio..."
+                                              : "Packaging file for Studio..."}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
                                 }
-                              />
+                                return (
+                                  <MarkdownRenderer
+                                    onOpenImage={openImageLightbox}
+                                    content={
+                                      stripProtocolBlocksFromChat(msg.content) ||
+                                      (msg.artifacts && msg.artifacts.length > 0
+                                        ? locale === "ru"
+                                          ? "Готово! Файлы собраны ниже — их можно скачать или запустить в 1 клик."
+                                          : locale === "kz"
+                                            ? "Дайын! Файлдар төменде — бір батырмамен жүктеңіз немесе іске қосыңыз."
+                                            : "Ready! Your files are packaged below for instant download or live preview."
+                                        : msg.images && msg.images.length > 0
+                                          ? ""
+                                          : locale === "ru"
+                                            ? "Модель вернула пустой ответ — попробуйте переключить модель на Auto или Claude Haiku."
+                                            : locale === "kz"
+                                              ? "Модель бос жауап қайтарды — Auto немесе Claude Haiku таңдап көріңіз."
+                                              : "Model returned an empty reply — try switching to Auto or Claude Haiku.")
+                                    }
+                                  />
+                                );
+                              })()}
 
-                              {/* Inline ChatGPT-Style Private HD Photo Gallery */}
+                              {/* Inline ChatGPT-Style Private HD Photo Gallery & AI-Generated Images */}
                               {msg.images && msg.images.length > 0 && (
-                                <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                                  {msg.images.map((img, imgIdx) => (
-                                    <a
-                                      key={`${img.fullUrl}_${imgIdx}`}
-                                      href={img.fullUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="group relative overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] transition hover:border-[var(--accent-gold)]"
-                                    >
-                                      <img
-                                        src={img.imageUrl}
-                                        alt={img.title}
-                                        loading="lazy"
-                                        referrerPolicy="no-referrer"
-                                        onError={(e) => {
-                                          const card = e.currentTarget.closest("a");
-                                          if (card) card.style.display = "none";
-                                        }}
-                                        className="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                                      />
-                                      <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
-                                        <span className="truncate font-medium text-[var(--text-primary)]">
-                                          {img.title}
-                                        </span>
-                                        <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
+                                <div
+                                  className={`mt-3.5 grid gap-2.5 ${
+                                    msg.images.length === 1
+                                      ? "grid-cols-1"
+                                      : "grid-cols-1 sm:grid-cols-2"
+                                  }`}
+                                >
+                                  {msg.images.map((img, imgIdx) => {
+                                    const proxiedSrc = resolveChatImageSrc(img.imageUrl);
+                                    const isAiGen = img.source.startsWith("ai-generated");
+                                    return (
+                                      <div
+                                        key={`${img.fullUrl.slice(0, 64)}_${imgIdx}`}
+                                        className="group relative min-w-0 overflow-hidden rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] transition hover:border-[var(--accent-gold)]"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => openImageLightbox(proxiedSrc, img.title)}
+                                          className="relative block w-full overflow-hidden text-left"
+                                        >
+                                          <img
+                                            src={proxiedSrc}
+                                            alt={img.title}
+                                            loading="lazy"
+                                            referrerPolicy="no-referrer"
+                                            onError={(e) => {
+                                              const card = e.currentTarget.closest(".group");
+                                              if (card instanceof HTMLElement) card.style.display = "none";
+                                            }}
+                                            className={`w-full object-cover transition duration-300 group-hover:scale-[1.02] ${
+                                              msg.images!.length === 1
+                                                ? "max-h-[420px]"
+                                                : "aspect-[4/3]"
+                                            }`}
+                                          />
+                                          <span className="pointer-events-none absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white opacity-85 backdrop-blur-xs transition group-hover:scale-105 group-hover:opacity-100">
+                                            <Maximize2 className="h-3.5 w-3.5" />
+                                          </span>
+                                          {isAiGen && (
+                                            <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                                              AI Generated
+                                            </span>
+                                          )}
+                                        </button>
+                                        <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                                          <span
+                                            title={img.title}
+                                            className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary)]"
+                                          >
+                                            {img.title}
+                                          </span>
+                                          <div className="flex shrink-0 items-center gap-1.5">
+                                            <a
+                                              href={proxiedSrc}
+                                              download={`${img.title.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "zpayai-photo"}.jpg`}
+                                              title={locale === "ru" ? "Скачать фото" : "Download image"}
+                                              className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
+                                            >
+                                              <Download className="h-3 w-3" />
+                                            </a>
+                                            {!isAiGen && (
+                                              <a
+                                                href={img.fullUrl}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                title={locale === "ru" ? "Открыть источник" : "Open source"}
+                                                className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
+                                              >
+                                                <ExternalLink className="h-3 w-3" />
+                                              </a>
+                                            )}
+                                          </div>
+                                        </div>
                                       </div>
-                                    </a>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -3736,15 +3990,66 @@ export default function ZPayWorkspace() {
                       aria-label={t.workspace.modelLabel}
                       value={selectedModel}
                       onChange={(e) => setSelectedModel(e.target.value)}
-                      className="h-8 max-w-[78px] shrink-0 truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-0 text-[11px] leading-8 font-medium outline-none focus:border-[var(--text-primary)] sm:max-w-[155px] sm:px-2.5 sm:text-[11.5px]"
+                      className="h-8 max-w-[78px] shrink-0 truncate rounded-full border border-[var(--border-main)] bg-[var(--bg-subtle)] px-1.5 py-0 text-[11px] leading-8 font-medium outline-none focus:border-[var(--text-primary)] sm:max-w-[165px] sm:px-2.5 sm:text-[11.5px]"
                     >
-                      {availableModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id === "auto"
-                            ? "Auto"
-                            : `${m.label.replace(/\s*\([^)]*\)/g, "")} · ${m.provider}`}
-                        </option>
-                      ))}
+                      <optgroup
+                        label={
+                          locale === "ru"
+                            ? "⚡ Рекомендуемые (1–3с)"
+                            : locale === "kz"
+                              ? "⚡ Ұсынылған (1–3с)"
+                              : "⚡ Recommended (Fast · 1–3s)"
+                        }
+                      >
+                        {availableModels
+                          .filter((m) => m.id === "auto" || m.id.startsWith("direct:"))
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.id === "auto"
+                                ? "Auto · Smart"
+                                : `${m.label.replace(/\s*\([^)]*\)/g, "")} · Turbo`}
+                            </option>
+                          ))}
+                      </optgroup>
+                      <optgroup
+                        label={
+                          locale === "ru"
+                            ? "🛡 Overpay Pro (ZEC · 1.5–4с)"
+                            : locale === "kz"
+                              ? "🛡 Overpay Pro (ZEC · 1.5–4с)"
+                              : "🛡 Overpay Pro (ZEC · 1.5–4s)"
+                        }
+                      >
+                        {availableModels
+                          .filter(
+                            (m) =>
+                              m.id !== "auto" &&
+                              !m.id.startsWith("direct:") &&
+                              !m.id.startsWith("or:")
+                          )
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {`${m.label.replace(/\s*\([^)]*\)/g, "")} · ${m.provider.replace(/^Overpay\s*·\s*/i, "")}`}
+                            </option>
+                          ))}
+                      </optgroup>
+                      <optgroup
+                        label={
+                          locale === "ru"
+                            ? "🌐 Бесплатные (OpenRouter · страховка)"
+                            : locale === "kz"
+                              ? "🌐 Тегін (OpenRouter · сақтандыру)"
+                              : "🌐 Free (OpenRouter + Failover)"
+                        }
+                      >
+                        {availableModels
+                          .filter((m) => m.id.startsWith("or:"))
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {`${m.label.replace(/\s*\([^)]*\)/g, "")} · Free`}
+                            </option>
+                          ))}
+                      </optgroup>
                     </select>
 
                     {/* 3-Level Reasoning & Prompt Optimizer Pill (Low / Medium / High) */}
@@ -3849,19 +4154,27 @@ export default function ZPayWorkspace() {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleSendMessage()}
-                    disabled={sendingChat || (!chatInput.trim() && !attachedFile)}
-                    aria-label={ex.sendAria}
-                    className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35"
-                  >
-                    {sendingChat ? (
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                    ) : (
+                  {sendingChat ? (
+                    <button
+                      type="button"
+                      onClick={handleStopStreaming}
+                      title={locale === "ru" ? "Остановить генерацию" : "Stop generating"}
+                      aria-label={locale === "ru" ? "Остановить генерацию" : "Stop generating"}
+                      className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500 text-white shadow-xs transition hover:bg-red-600 active:scale-95"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleSendMessage()}
+                      disabled={!chatInput.trim() && !attachedFile}
+                      aria-label={ex.sendAria}
+                      className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-35"
+                    >
                       <ArrowUp className="h-4 w-4" />
-                    )}
-                  </button>
+                    </button>
+                  )}
                 </div>
               </div>
 

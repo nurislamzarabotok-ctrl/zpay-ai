@@ -10,6 +10,8 @@ import {
   stripProtocolBlocksFromChat,
 } from "@/lib/artifacts/parser";
 import { resolvePlatformEmbed } from "@/lib/browser/embedResolver";
+import { extractPhotoKeywords } from "@/lib/browser/search";
+import { isImageGenRequestPrompt, isPhotoRequestPrompt } from "@/lib/ai/orchestrator";
 import { signInvoiceToken, verifyInvoiceToken } from "@/lib/store/ledger";
 import {
   checkRateLimit,
@@ -247,5 +249,22 @@ describe("System Security Guards", () => {
     // Most recent assistant turn keeps full HTML, older turns compacted so total stays fast & bounded
     expect(clean[clean.length - 2].content.length).toBeGreaterThan(14000);
     expect(clean[1].content.length).toBeLessThan(2600);
+  });
+
+  it("distinguishes real internet photo search from AI image generation across languages", () => {
+    expect(isPhotoRequestPrompt("покажи фото BMW M5 на закате")).toBe(true);
+    expect(isPhotoRequestPrompt("скинь фотки Алматы ночью")).toBe(true);
+    expect(isPhotoRequestPrompt("show me photos of red tulips")).toBe(true);
+    expect(isPhotoRequestPrompt("как выглядит МиГ-31")).toBe(true);
+    expect(isPhotoRequestPrompt("сурет көрсет Астана")).toBe(true);
+    expect(isPhotoRequestPrompt("нарисуй киберпанк кота в космосе")).toBe(false);
+
+    expect(isImageGenRequestPrompt("нарисуй киберпанк кота в космосе")).toBe(true);
+    expect(isImageGenRequestPrompt("создай фото логотипа стартапа")).toBe(true);
+    expect(isImageGenRequestPrompt("generate an image of a futuristic Almaty")).toBe(true);
+    expect(isImageGenRequestPrompt("покажи фото BMW M5")).toBe(false);
+
+    const kw = extractPhotoKeywords("покажи пожалуйста красивые фото BMW M5 на закате");
+    expect(kw.original.toLowerCase()).toContain("bmw m5");
   });
 });

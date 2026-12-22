@@ -432,3 +432,475 @@ export async function executeOpenRouterDirect(args: {
     clearTimeout(timer);
   }
 }
+
+export interface GeneratedImageResult {
+  dataUrl: string;
+  mimeType: string;
+  caption: string;
+  modelName: string;
+}
+
+/**
+ * Generates an original image from scratch using Google Gemini native image-output models
+ * (gemini-2.5-flash-image / gemini-3.1-flash-lite-image / live discovery).
+ * Returns null cleanly if the configured API key does not have image-generation quota enabled
+ * so the orchestrator can fall back gracefully without crashing.
+ */
+export async function generateImageDirect(args: {
+  prompt: string;
+  byok?: DirectProviderKeys;
+  timeoutMs?: number;
+}): Promise<GeneratedImageResult | null> {
+  const apiKey = resolveGeminiApiKey(args.byok);
+  if (!apiKey) return null;
+
+  const candidates = [
+    "gemini-2.5-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-2.0-flash-preview-image-generation",
+  ];
+
+  // Also check live model list for any active *-image* model if static ones miss
+  const tryModel = async (modelName: string): Promise<GeneratedImageResult | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(20_000, args.timeoutMs ?? 18_000));
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+            generationConfig: {
+              responseModalities: ["TEXT", "IMAGE"],
+            },
+          }),
+          signal: controller.signal,
+          cache: "no-store",
+        }
+      );
+      if (!res.ok) return null;
+      const parsed = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              text?: string;
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+      const parts = parsed.candidates?.[0]?.content?.parts || [];
+      let imgPart: { mimeType: string; data: string } | null = null;
+      const captionParts: string[] = [];
+      for (const p of parts) {
+        if (p.inlineData?.data && p.inlineData.mimeType?.startsWith("image/")) {
+          imgPart = { mimeType: p.inlineData.mimeType, data: p.inlineData.data };
+        } else if (typeof p.text === "string" && p.text.trim()) {
+          captionParts.push(p.text.trim());
+        }
+      }
+      if (!imgPart) return null;
+      return {
+        dataUrl: `data:${imgPart.mimeType};base64,${imgPart.data}`,
+        mimeType: imgPart.mimeType,
+        caption: captionParts.join(" ").slice(0, 260),
+        modelName,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  for (const modelName of candidates) {
+    const result = await tryModel(modelName);
+    if (result) return result;
+  }
+
+  // Final dynamic check for any image-capable model on this key
+  try {
+    const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": apiKey },
+      cache: "no-store",
+    });
+    if (listRes.ok) {
+      const listJson = (await listRes.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const discovered = (listJson.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m) => String(m.name || "").replace(/^models\//, ""))
+        .find((n) => /image/i.test(n) && !candidates.includes(n));
+      if (discovered) {
+        return await tryModel(discovered);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+/**
+ * Streaming Google Gemini Direct (SSE via :streamGenerateContent?alt=sse).
+ * Emits tokens in real time (~0.5-1.5s TTFT) and fails over automatically across flash-lite / flash.
+ */
+export async function executeGeminiDirectStream(args: {
+  modelId: string;
+  systemPrompt: string;
+  messages: ChatTurnMessage[];
+  mediaParts?: MultimodalMediaPart[];
+  reasoningLevel: "low" | "medium" | "high";
+  maxOutputTokens?: number;
+  byok?: DirectProviderKeys;
+  timeoutMs?: number;
+  onDelta: (chunk: string) => void;
+}): Promise<OverpayOrderResult> {
+  const apiKey = resolveGeminiApiKey(args.byok);
+  if (!apiKey) {
+    throw new OverpayApiError(
+      "GEMINI_API_KEY is not set.",
+      400,
+      "missing_gemini_key"
+    );
+  }
+
+  const requested = args.modelId.replace(/^direct:/, "").trim() || "gemini-3.5-flash-lite";
+  const maxOutputTokens = Math.min(32768, Math.max(2048, args.maxOutputTokens ?? 16384));
+  const candidates = [
+    requested,
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3-flash-lite",
+  ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+
+  const contents = args.messages.map((m, idx) => {
+    const isLastUser = idx === args.messages.length - 1 && m.role === "user";
+    const parts: Array<Record<string, unknown>> = [];
+    if (isLastUser && args.mediaParts && args.mediaParts.length > 0) {
+      for (const mp of args.mediaParts) {
+        if (mp.label) parts.push({ text: `[${mp.label}]` });
+        parts.push({ inlineData: { mimeType: mp.mimeType, data: mp.dataBase64 } });
+      }
+    }
+    parts.push({ text: m.content });
+    return { role: m.role === "assistant" ? "model" : "user", parts };
+  });
+
+  const hasMediaParts = Boolean(args.mediaParts && args.mediaParts.length > 0);
+  const thinkingBudget = hasMediaParts
+    ? 512
+    : args.reasoningLevel === "low"
+      ? 0
+      : args.reasoningLevel === "high"
+        ? 512
+        : 256;
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const modelName = candidates[i];
+    const hasNext = i < candidates.length - 1;
+    const totalTimeout =
+      hasNext && !/lite/i.test(modelName)
+        ? Math.min(16_000, args.timeoutMs ?? 24_000)
+        : Math.min(args.timeoutMs ?? 34_000, 38_000);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(8_000, totalTimeout));
+
+    try {
+      const cfg: Record<string, unknown> = {
+        maxOutputTokens,
+        temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
+        thinkingConfig: { thinkingBudget },
+      };
+
+      const startStream = async (gCfg: Record<string, unknown>) =>
+        fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:streamGenerateContent?alt=sse`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: args.systemPrompt }] },
+              contents,
+              generationConfig: gCfg,
+            }),
+            signal: controller.signal,
+            cache: "no-store",
+          }
+        );
+
+      let res = await startStream(cfg);
+      if (res.status === 400) {
+        const errBody = await res.text();
+        if (/thinking|invalid argument/i.test(errBody)) {
+          const { thinkingConfig: _drop, ...plainCfg } = cfg;
+          void _drop;
+          res = await startStream(plainCfg);
+        } else {
+          throw new OverpayApiError(errBody.slice(0, 220), 400, "gemini_api_error");
+        }
+      }
+
+      if (!res.ok || !res.body) {
+        const errText = await res.text().catch(() => "");
+        throw new OverpayApiError(
+          errText.slice(0, 200) || `Gemini stream error (${res.status})`,
+          res.status || 502,
+          "gemini_model_unavailable"
+        );
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let accumulated = "";
+      let finishReason = "stop";
+      let usageMeta: Record<string, unknown> = {};
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") continue;
+          try {
+            const chunk = JSON.parse(jsonStr) as {
+              candidates?: Array<{
+                finishReason?: string;
+                content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+              }>;
+              usageMetadata?: Record<string, unknown>;
+            };
+            if (chunk.usageMetadata) usageMeta = chunk.usageMetadata;
+            const first = chunk.candidates?.[0];
+            if (first?.finishReason) finishReason = String(first.finishReason).toLowerCase();
+            const parts = first?.content?.parts || [];
+            for (const p of parts) {
+              if (!p.thought && typeof p.text === "string" && p.text.length > 0) {
+                accumulated += p.text;
+                args.onDelta(p.text);
+              }
+            }
+          } catch {
+            // ignore partial SSE JSON frame
+          }
+        }
+      }
+
+      const outputText = accumulated.trim();
+      if (!outputText) {
+        throw new OverpayApiError("Gemini stream returned empty output.", 502, "empty_output");
+      }
+
+      const orderId = `gem_${Date.now().toString(36)}`;
+      return {
+        orderId,
+        fulfillmentStatus: "delivered",
+        output: outputText,
+        model: `google/${modelName} (Direct 65K)`,
+        usage: {
+          ...usageMeta,
+          finish_reason: finishReason === "max_tokens" ? "length" : finishReason,
+        },
+        chargedCents: 0,
+        releasedCents: 0,
+        remainingBalanceCents: null,
+        allowanceLeftCents: null,
+        liveOverpay: true,
+        agentSteps: [
+          {
+            step: 1,
+            name: `Google Gemini Direct (${modelName} · 65K)`,
+            listingId: "direct-gemini",
+            orderId,
+            costCents: 0,
+            status: "completed",
+          },
+        ],
+      };
+    } catch (err) {
+      lastErr = err;
+      if (hasNext) continue;
+      throw err instanceof OverpayApiError
+        ? err
+        : new OverpayApiError(
+            err instanceof Error && err.name === "AbortError"
+              ? "Google Gemini request timed out."
+              : err instanceof Error
+                ? err.message
+                : "Gemini stream failed.",
+            502,
+            "gemini_timeout"
+          );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new OverpayApiError("Gemini stream unavailable.", 502, "gemini_api_error");
+}
+
+/**
+ * Streaming OpenRouter Gateway (SSE stream: true) with tight first-token timeout so slow free models
+ * fail over cleanly instead of stalling.
+ */
+export async function executeOpenRouterDirectStream(args: {
+  modelId: string;
+  systemPrompt: string;
+  messages: ChatTurnMessage[];
+  maxOutputTokens?: number;
+  byok?: DirectProviderKeys;
+  timeoutMs?: number;
+  onDelta: (chunk: string) => void;
+}): Promise<OverpayOrderResult> {
+  const apiKey = resolveOpenRouterApiKey(args.byok);
+  if (!apiKey) {
+    throw new OverpayApiError("OPENROUTER_API_KEY is not set.", 400, "missing_openrouter_key");
+  }
+
+  const cleanModel = args.modelId.replace(/^or:/, "").trim() || "openrouter/free";
+  const maxTokens = Math.min(32768, Math.max(2048, args.maxOutputTokens ?? 16384));
+
+  const controller = new AbortController();
+  const firstTokenTimer = setTimeout(() => controller.abort(), Math.min(12_000, args.timeoutMs ?? 14_000));
+  const totalTimer = setTimeout(() => controller.abort(), Math.max(12_000, args.timeoutMs ?? 24_000));
+  let gotFirstToken = false;
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://zpay-ai.vercel.app",
+        "X-Title": "ZPayAI Private Workspace",
+      },
+      body: JSON.stringify({
+        model: cleanModel,
+        max_tokens: maxTokens,
+        stream: true,
+        messages: [
+          { role: "system", content: args.systemPrompt },
+          ...args.messages,
+        ],
+      }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    if (!res.ok || !res.body) {
+      const txt = await res.text().catch(() => "");
+      throw new OverpayApiError(
+        txt.slice(0, 200) || `OpenRouter stream error (${res.status})`,
+        res.status || 502,
+        "openrouter_api_error"
+      );
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let accumulated = "";
+    let resolvedModel = cleanModel;
+    let finishReason = "stop";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(jsonStr) as {
+            model?: string;
+            choices?: Array<{
+              delta?: { content?: string };
+              finish_reason?: string | null;
+            }>;
+          };
+          if (parsed.model) resolvedModel = parsed.model;
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason) finishReason = String(choice.finish_reason).toLowerCase();
+          const deltaText = choice?.delta?.content;
+          if (typeof deltaText === "string" && deltaText.length > 0) {
+            if (!gotFirstToken) {
+              gotFirstToken = true;
+              clearTimeout(firstTokenTimer);
+            }
+            accumulated += deltaText;
+            args.onDelta(deltaText);
+          }
+        } catch {
+          // ignore SSE comment/keepalive frames
+        }
+      }
+    }
+
+    const outputText = accumulated.trim();
+    if (!outputText) {
+      throw new OverpayApiError("OpenRouter stream returned empty response.", 502, "empty_output");
+    }
+
+    const orderId = `or_${Date.now().toString(36)}`;
+    return {
+      orderId,
+      fulfillmentStatus: "delivered",
+      output: outputText,
+      model: `${resolvedModel} (OpenRouter)`,
+      usage: { finish_reason: finishReason },
+      chargedCents: 0,
+      releasedCents: 0,
+      remainingBalanceCents: null,
+      allowanceLeftCents: null,
+      liveOverpay: true,
+      agentSteps: [
+        {
+          step: 1,
+          name: `OpenRouter (${resolvedModel})`,
+          listingId: "direct-openrouter",
+          orderId,
+          costCents: 0,
+          status: "completed",
+        },
+      ],
+    };
+  } catch (err) {
+    if (err instanceof OverpayApiError) throw err;
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new OverpayApiError("OpenRouter request timed out.", 504, "openrouter_timeout");
+    }
+    throw new OverpayApiError(
+      err instanceof Error ? err.message : "Network error calling OpenRouter.",
+      502,
+      "openrouter_network_error"
+    );
+  } finally {
+    clearTimeout(firstTokenTimer);
+    clearTimeout(totalTimer);
+  }
+}

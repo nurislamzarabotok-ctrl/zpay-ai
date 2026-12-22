@@ -17,7 +17,10 @@ import {
 import {
   DirectProviderKeys,
   executeGeminiDirect,
+  executeGeminiDirectStream,
   executeOpenRouterDirect,
+  executeOpenRouterDirectStream,
+  generateImageDirect,
   isGeminiDirectConfigured,
   isOpenRouterConfigured,
   MultimodalMediaPart,
@@ -43,6 +46,12 @@ import { ActiveSkillPayload } from "@/lib/skills/catalog";
 
 export type ReasoningLevel = "low" | "medium" | "high";
 
+export interface OrchestratorStreamCallbacks {
+  onStatus?: (label: string) => void;
+  onImages?: (images: PrivateImageResult[]) => void;
+  onDelta?: (chunk: string) => void;
+}
+
 export interface OrchestratorInput {
   invoiceId: string;
   messages: ChatTurnMessage[];
@@ -58,6 +67,7 @@ export interface OrchestratorInput {
   useFileGenerator: boolean;
   spendAuthorizationId?: string;
   byok?: DirectProviderKeys;
+  callbacks?: OrchestratorStreamCallbacks;
 }
 
 export interface OrchestratorResult {
@@ -122,13 +132,32 @@ function shouldAutoWebSearch(prompt: string): boolean {
   );
 }
 
-function isPhotoRequestPrompt(prompt: string): boolean {
-  if (isHeavyBuildPrompt(prompt)) return false;
+export function isImageGenRequestPrompt(prompt: string): boolean {
+  const p = prompt.trim();
+  if (!p || isHeavyBuildPrompt(p)) return false;
   return (
-    /(отправ\w*|покаж\w*|пришл\w*|скин\w*|найд\w*|да[йт]\w*|сдела\w*|сурет|жібер|көрсет|send|show|find|give).{0,24}(фото|фотк|картинк|изображен|сурет|photo|picture|image|pic)/i.test(
-      prompt
+    /(нарисуй\w*|сгенерируй\w*|создай\w*|сделай\w*|придумай\w*).{0,24}(фото|фотк|картинк|изображен|арт\b|иллюстрац|логотип|постер|обложк|обои|аватар)/i.test(
+      p
     ) ||
-    /^(фото|фотки|картинки|сурет|photos? of|pictures? of|images? of)\s+/i.test(prompt.trim())
+    /(нарисуй\s+(мне\s+)?\S+|сурет\s+сал|сурет\s+жаса|сурет\s+құр)/i.test(p) ||
+    /\b(generate|create|draw|paint|render|design)\b.{0,24}\b(image|photo|picture|art|artwork|illustration|logo|poster|wallpaper|avatar)\b/i.test(
+      p
+    ) ||
+    /^(draw|paint|sketch|dibuja|dessine|zeichne|çiz)\s+\S+/i.test(p) ||
+    /(画一张|生成图片|生成照片|genera una imagen|génère une image|erstelle ein bild|görsel oluştur)/i.test(p)
+  );
+}
+
+export function isPhotoRequestPrompt(prompt: string): boolean {
+  const p = prompt.trim();
+  if (!p || isHeavyBuildPrompt(p) || isImageGenRequestPrompt(p)) return false;
+  return (
+    /(отправ\w*|покаж\w*|пришл\w*|скин\w*|найд\w*|да[йт]\w*|хочу увидеть|посмотр\w*|сурет|жібер|көрсет|тауып|send|show|find|give|get|fetch|search).{0,28}(фото|фотк|фоток|картинк|изображен|сурет|photo|picture|image|pic|pics|foto|bild|görsel|图片|照片)/i.test(
+      p
+    ) ||
+    /^(фото|фотки|фотку|картинки|картинку|сурет|суреттер|как выглядит|как выглядят|photos? of|pictures? of|images? of|pics? of|what does .{2,40} look like|fotos de|bilder von|photos de|fotoğrafları)/i.test(
+      p
+    )
   );
 }
 
@@ -601,8 +630,20 @@ export async function orchestratePrivateChat(
     );
   const heavyTask = isHeavyBuildPrompt(lastUserPrompt) || isFollowUpUpgrade;
   const hasAttachment = input.attachments.length > 0;
-  const mediaParts = input.mediaParts || [];
+  const wantsImageGen = isImageGenRequestPrompt(lastUserPrompt);
+  const wantsPhotoSearch = !wantsImageGen && isPhotoRequestPrompt(lastUserPrompt);
+  const refersToUploadedMedia =
+    /(это\w*\s+(фото|картинк|видео|скрин)|на\s+(фото|картинк|изображени|скрин)|this\s+(photo|image|video|screenshot)|attached|прикрепл)/i.test(
+      lastUserPrompt
+    );
+  // If user explicitly asks for new internet photos or AI image generation (without referencing a prior upload),
+  // don't let old chat-memory photos block photo search/generation!
+  const mediaParts =
+    (wantsPhotoSearch || wantsImageGen) && !refersToUploadedMedia
+      ? []
+      : input.mediaParts || [];
   const hasMedia = mediaParts.length > 0;
+  const cb = input.callbacks;
 
   if (input.useAmazonSearch) {
     const shopRes = await runShoppingOrchestration({
@@ -702,17 +743,69 @@ export async function orchestratePrivateChat(
     }
   }
 
-  // 2. Private HD Photo Gallery Search (when user asks to show/send photos!)
+  // 2. AI Image Generation (when user asks to draw/create/generate a new image)
+  //    OR Private HD Internet Photo Search (when user asks to show/send real photos of ANY topic!)
   let chatImages: PrivateImageResult[] = [];
-  if (!hasAttachment && !hasMedia && isPhotoRequestPrompt(lastUserPrompt)) {
+  let generatedImageNote: "generated" | "fallback_real_photos" | null = null;
+
+  if (wantsImageGen) {
+    cb?.onStatus?.("Generating image...");
+    try {
+      const gen = await generateImageDirect({
+        prompt: lastUserPrompt,
+        byok: input.byok,
+        timeoutMs: Math.min(20_000, deadlineMs - Date.now() - 14_000),
+      });
+      if (gen) {
+        chatImages = [
+          {
+            title: lastUserPrompt.slice(0, 72),
+            imageUrl: gen.dataUrl,
+            fullUrl: gen.dataUrl,
+            source: `ai-generated (${gen.modelName})`,
+          },
+        ];
+        generatedImageNote = "generated";
+        cb?.onImages?.(chatImages);
+        preSteps.push({
+          step: preSteps.length + 1,
+          name: `AI Image Generation (${gen.modelName})`,
+          listingId: "ai-image-gen",
+          orderId: `imggen_${Date.now().toString(36)}`,
+          costCents: 0,
+          status: "completed",
+        });
+      } else {
+        // Honest graceful fallback: fetch real HD internet photos matching the prompt so the user STILL gets visuals!
+        cb?.onStatus?.("Fetching HD visual references...");
+        chatImages = await searchPrivateImages(lastUserPrompt);
+        if (chatImages.length > 0) {
+          generatedImageNote = "fallback_real_photos";
+          cb?.onImages?.(chatImages);
+          preSteps.push({
+            step: preSteps.length + 1,
+            name: `Private HD Photo Gallery (${chatImages.length} photos · visual fallback)`,
+            listingId: "private-photo-search",
+            orderId: `img_${Date.now().toString(36)}`,
+            costCents: 0,
+            status: "completed",
+          });
+        }
+      }
+    } catch {
+      // Non-blocking
+    }
+  } else if (wantsPhotoSearch) {
+    cb?.onStatus?.("Searching HD internet photos...");
     try {
       chatImages = await searchPrivateImages(lastUserPrompt);
       if (chatImages.length > 0) {
+        cb?.onImages?.(chatImages);
         preSteps.push({
           step: preSteps.length + 1,
           name: `Private HD Photo Gallery (${chatImages.length} photos)`,
           listingId: "private-photo-search",
-          orderId: `img_${Date.now()}`,
+          orderId: `img_${Date.now().toString(36)}`,
           costCents: 0,
           status: "completed",
         });
@@ -854,9 +947,19 @@ export async function orchestratePrivateChat(
     );
   }
   if (chatImages.length > 0) {
-    turnParts.push(
-      `[System note: ${chatImages.length} real HD photos matching the user's request are ALREADY displayed inline as a visual photo gallery directly inside your chat message below! Write a warm, concise 1-2 sentence caption in the user's language (do NOT say you cannot show photos and do NOT paste raw URLs).]`
-    );
+    if (generatedImageNote === "generated") {
+      turnParts.push(
+        `[System note: An original AI-generated image matching the user's prompt is ALREADY displayed directly inside your chat message below! Write a crisp, helpful 1-2 sentence caption in the user's language (do NOT say you cannot generate images and do NOT output raw URLs).]`
+      );
+    } else if (generatedImageNote === "fallback_real_photos") {
+      turnParts.push(
+        `[System note: Native AI image synthesis quota is currently unavailable on this API key, so ZPayAI automatically fetched ${chatImages.length} real HD reference photos from the web and ALREADY displays them inline directly inside your chat message below! Briefly mention in 1 sentence in the user's language that you found real HD photos for their topic (do NOT paste raw URLs).]`
+      );
+    } else {
+      turnParts.push(
+        `[System note: ${chatImages.length} real HD photos from the internet matching the user's request are ALREADY displayed inline as a visual photo gallery directly inside your chat message below! Write a warm, concise 1-2 sentence caption in the user's language (do NOT say you cannot show photos and do NOT paste raw URLs).]`
+      );
+    }
   }
   if (webSources.length > 0) {
     turnParts.push(
@@ -870,23 +973,95 @@ export async function orchestratePrivateChat(
     content: turnParts.join("\n\n").slice(0, 42_000),
   };
 
-  // 4. Primary Multi-Provider Execution (Multimodal Vision / Direct 65K Gemini / OpenRouter / Overpay)
+  // 4. Primary Multi-Provider Execution (Streaming-aware when cb?.onDelta is provided!)
   let mainRes: OverpayOrderResult;
+  let streamedDirectly = false;
+
+  const runGeminiSmart = async (opts: {
+    modelId: string;
+    sysPrompt: string;
+    msgs: ChatTurnMessage[];
+    media?: MultimodalMediaPart[];
+    maxOutputTokens: number;
+    timeoutMs: number;
+  }): Promise<OverpayOrderResult> => {
+    if (cb?.onDelta) {
+      let emitted = false;
+      const res = await executeGeminiDirectStream({
+        modelId: opts.modelId,
+        systemPrompt: opts.sysPrompt,
+        messages: opts.msgs,
+        mediaParts: opts.media,
+        reasoningLevel: input.reasoningLevel,
+        maxOutputTokens: opts.maxOutputTokens,
+        byok: input.byok,
+        timeoutMs: opts.timeoutMs,
+        onDelta: (chunk) => {
+          emitted = true;
+          cb.onDelta?.(chunk);
+        },
+      });
+      if (emitted) streamedDirectly = true;
+      return res;
+    }
+    return executeGeminiDirect({
+      modelId: opts.modelId,
+      systemPrompt: opts.sysPrompt,
+      messages: opts.msgs,
+      mediaParts: opts.media,
+      reasoningLevel: input.reasoningLevel,
+      maxOutputTokens: opts.maxOutputTokens,
+      byok: input.byok,
+      timeoutMs: opts.timeoutMs,
+    });
+  };
+
+  const runOpenRouterSmart = async (opts: {
+    modelId: string;
+    maxOutputTokens: number;
+    timeoutMs: number;
+  }): Promise<OverpayOrderResult> => {
+    if (cb?.onDelta) {
+      let emitted = false;
+      const res = await executeOpenRouterDirectStream({
+        modelId: opts.modelId,
+        systemPrompt,
+        messages: enrichedMessages,
+        maxOutputTokens: opts.maxOutputTokens,
+        byok: input.byok,
+        timeoutMs: opts.timeoutMs,
+        onDelta: (chunk) => {
+          emitted = true;
+          cb.onDelta?.(chunk);
+        },
+      });
+      if (emitted) streamedDirectly = true;
+      return res;
+    }
+    return executeOpenRouterDirect({
+      modelId: opts.modelId,
+      systemPrompt,
+      messages: enrichedMessages,
+      maxOutputTokens: opts.maxOutputTokens,
+      byok: input.byok,
+      timeoutMs: opts.timeoutMs,
+    });
+  };
+
+  cb?.onStatus?.("Generating response...");
 
   if (directVisionHandled) {
     const isVid = mediaParts.some((m) => m.mimeType.startsWith("video/") || /video frame/i.test(m.label || ""));
-    mainRes = await executeGeminiDirect({
+    mainRes = await runGeminiSmart({
       modelId: isDirectGeminiReq ? input.requestedModel : "direct:gemini-3.5-flash-lite",
-      systemPrompt:
+      sysPrompt:
         systemPrompt +
         (isVid
           ? "\nYou are inspecting a user-uploaded video (or timestamped keyframes extracted from it). Analyze actions, visuals, on-screen text, and timeline accurately in the user's language."
           : "\nYou are inspecting a user-uploaded photo/screenshot. Analyze visual details, text/OCR, code, or UI accurately in the user's language."),
-      messages: enrichedMessages,
-      mediaParts,
-      reasoningLevel: input.reasoningLevel,
+      msgs: enrichedMessages,
+      media: mediaParts,
       maxOutputTokens: heavyTask ? 16384 : 8192,
-      byok: input.byok,
       timeoutMs: Math.min(38_000, deadlineMs - Date.now() - 1_500),
     });
     preSteps.push({
@@ -902,17 +1077,16 @@ export async function orchestratePrivateChat(
   } else if (isDirectGeminiReq) {
     if (hasGemini) {
       try {
-        mainRes = await executeGeminiDirect({
+        mainRes = await runGeminiSmart({
           modelId: input.requestedModel,
-          systemPrompt,
-          messages: enrichedMessages,
-          reasoningLevel: input.reasoningLevel,
+          sysPrompt: systemPrompt,
+          msgs: enrichedMessages,
           maxOutputTokens: heavyTask ? 32768 : 16384,
-          byok: input.byok,
           timeoutMs: Math.min(28_000, deadlineMs - Date.now() - 12_000),
         });
       } catch (gemErr) {
         if (hasOverpay && deadlineMs - Date.now() >= 10_000) {
+          cb?.onStatus?.("Switching to Overpay backup...");
           const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
           mainRes = await runResilientInference({
             attemptQueue: fallbackQueue,
@@ -954,26 +1128,20 @@ export async function orchestratePrivateChat(
     if (hasOpenRouter) {
       let orResult: OverpayOrderResult | null = null;
       let orLastErr: unknown = null;
-      // Tight 15s cap per OpenRouter free call so flaky upstream providers NEVER hang the user!
       try {
-        orResult = await executeOpenRouterDirect({
+        orResult = await runOpenRouterSmart({
           modelId: input.requestedModel,
-          systemPrompt,
-          messages: enrichedMessages,
           maxOutputTokens: heavyTask ? 16384 : 8192,
-          byok: input.byok,
-          timeoutMs: Math.min(15_000, deadlineMs - Date.now() - 14_000),
+          timeoutMs: Math.min(16_000, deadlineMs - Date.now() - 14_000),
         });
       } catch (err) {
         orLastErr = err;
         if (input.requestedModel !== "or:openrouter/free" && deadlineMs - Date.now() >= 18_000) {
+          cb?.onStatus?.("Switching OpenRouter route...");
           try {
-            orResult = await executeOpenRouterDirect({
+            orResult = await runOpenRouterSmart({
               modelId: "or:openrouter/free",
-              systemPrompt,
-              messages: enrichedMessages,
               maxOutputTokens: 8192,
-              byok: input.byok,
               timeoutMs: Math.min(12_000, deadlineMs - Date.now() - 12_000),
             });
           } catch (err2) {
@@ -981,16 +1149,14 @@ export async function orchestratePrivateChat(
           }
         }
       }
-      // Cross-provider safety net: if OpenRouter free timed out / 429'd, fail over cleanly to Gemini Direct or Overpay!
       if (!orResult && hasGemini && deadlineMs - Date.now() >= 10_000) {
+        cb?.onStatus?.("Switching to Gemini Turbo...");
         try {
-          orResult = await executeGeminiDirect({
+          orResult = await runGeminiSmart({
             modelId: "direct:gemini-3.5-flash-lite",
-            systemPrompt,
-            messages: enrichedMessages,
-            reasoningLevel: input.reasoningLevel,
+            sysPrompt: systemPrompt,
+            msgs: enrichedMessages,
             maxOutputTokens: heavyTask ? 32768 : 16384,
-            byok: input.byok,
             timeoutMs: Math.min(20_000, deadlineMs - Date.now() - 2_000),
           });
         } catch {
@@ -998,6 +1164,7 @@ export async function orchestratePrivateChat(
         }
       }
       if (!orResult && hasOverpay && deadlineMs - Date.now() >= 8_000) {
+        cb?.onStatus?.("Switching to Overpay AI...");
         const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
         orResult = await runResilientInference({
           attemptQueue: fallbackQueue,
@@ -1037,19 +1204,13 @@ export async function orchestratePrivateChat(
       );
     }
   } else if (hasOverpay) {
-    // Smart Auto Routing inside Vercel 60s budget:
-    // - If user has 65K Direct Gemini configured AND asks for a heavy 3D game / multi-file build / upgrade,
-    //   use Gemini 3.5 (65K, ~8-14s!) directly so follow-up code upgrades NEVER hit the 60s serverless timeout.
-    // - Otherwise, run Overpay Metered AI first (22s cap when turbo failover exists, 48s cap when Overpay-only).
     if (input.requestedModel === "auto" && heavyTask && hasGemini) {
       try {
-        mainRes = await executeGeminiDirect({
+        mainRes = await runGeminiSmart({
           modelId: "direct:gemini-3.5-flash-lite",
-          systemPrompt,
-          messages: enrichedMessages,
-          reasoningLevel: input.reasoningLevel,
-          maxOutputTokens: 16384,
-          byok: input.byok,
+          sysPrompt: systemPrompt,
+          msgs: enrichedMessages,
+          maxOutputTokens: 32768,
           timeoutMs: Math.min(34_000, deadlineMs - Date.now() - 1_500),
         });
       } catch (gemErr) {
@@ -1095,14 +1256,13 @@ export async function orchestratePrivateChat(
       } catch (overpayErr) {
         let failoverRes: OverpayOrderResult | null = null;
         if (hasGemini && deadlineMs - Date.now() >= 12_000) {
+          cb?.onStatus?.("Switching to Gemini Turbo...");
           try {
-            failoverRes = await executeGeminiDirect({
+            failoverRes = await runGeminiSmart({
               modelId: "direct:gemini-3.5-flash-lite",
-              systemPrompt,
-              messages: enrichedMessages,
-              reasoningLevel: input.reasoningLevel,
-              maxOutputTokens: heavyTask ? 65536 : 16384,
-              byok: input.byok,
+              sysPrompt: systemPrompt,
+              msgs: enrichedMessages,
+              maxOutputTokens: heavyTask ? 32768 : 16384,
               timeoutMs: Math.min(34_000, deadlineMs - Date.now() - 1_500),
             });
           } catch {
@@ -1110,12 +1270,9 @@ export async function orchestratePrivateChat(
           }
         }
         if (!failoverRes && hasOpenRouter && deadlineMs - Date.now() >= 12_000) {
-          failoverRes = await executeOpenRouterDirect({
+          failoverRes = await runOpenRouterSmart({
             modelId: "or:openrouter/free",
-            systemPrompt,
-            messages: enrichedMessages,
             maxOutputTokens: 16384,
-            byok: input.byok,
             timeoutMs: Math.min(30_000, deadlineMs - Date.now() - 1_500),
           });
         }
@@ -1127,24 +1284,28 @@ export async function orchestratePrivateChat(
       }
     }
   } else if (hasGemini) {
-    mainRes = await executeGeminiDirect({
+    mainRes = await runGeminiSmart({
       modelId: "direct:gemini-3.5-flash-lite",
-      systemPrompt,
-      messages: enrichedMessages,
-      reasoningLevel: input.reasoningLevel,
-      maxOutputTokens: heavyTask ? 65536 : 16384,
-      byok: input.byok,
+      sysPrompt: systemPrompt,
+      msgs: enrichedMessages,
+      maxOutputTokens: heavyTask ? 32768 : 16384,
       timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
     });
   } else {
-    mainRes = await executeOpenRouterDirect({
+    mainRes = await runOpenRouterSmart({
       modelId: "or:openrouter/free",
-      systemPrompt,
-      messages: enrichedMessages,
       maxOutputTokens: 16384,
-      byok: input.byok,
       timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
     });
+  }
+
+  // For non-streaming upstream providers (Overpay Metered AI), smoothly emit the completed reply chunks
+  if (cb?.onDelta && !streamedDirectly && mainRes.output) {
+    const cleanForEmit = stripProtocolBlocksFromChat(mainRes.output) || mainRes.output;
+    const chunkSize = Math.max(24, Math.ceil(cleanForEmit.length / 18));
+    for (let pos = 0; pos < cleanForEmit.length; pos += chunkSize) {
+      cb.onDelta(cleanForEmit.slice(pos, pos + chunkSize));
+    }
   }
 
   let fullOutput = mainRes.output;
