@@ -342,7 +342,7 @@ export function extractPhotoKeywords(rawPrompt: string): {
   const cleaned = rawPrompt
     .replace(/https?:\/\/\S+/g, " ")
     .replace(
-      /(?:^|\s)(отправь|отправьте|покажи|покажите|пришли|пришлите|скинь|скиньте|найди|найдите|выдай|пожалуйста|мне|просто|пару|несколько|хочу|увидеть|можешь|как|выглядит|выглядят|фотографи[юияй]|фото|фотк[уи]|фотку|фоток|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|реальны[хе]|из|интернета|сурет\w*|жібер\w*|көрсет\w*|тауып|бер|send|show|find|give|get|me|some|few|real|nice|beautiful|pretty|photo|photos|picture|pictures|image|images|pic|pics|from|internet|web|what|does|look|like|of|a|an|the|muéstrame|fotos|imágenes|zeig|mir|bilder|montre|des|fotoğraf|göster|给我看|图片|照片)(?=\s|$|[.,!?])/gi,
+      /(?:^|\s)(отправь|отправьте|покажи|покажите|пришли|пришлите|скинь|скиньте|найди|найдите|выдай|нарисуй|нарисуйте|сгенерируй|сгенерируйте|создай|создайте|сделай|пожалуйста|мне|просто|пару|несколько|хочу|увидеть|можешь|как|выглядит|выглядят|фотографи[юияй]|фото|фотк[уи]|фотку|фоток|картинк[уи]|изображени[ея]|красивы[хе]|красивую|красивый|красивое|реальны[хе]|из|интернета|сурет\w*|жібер\w*|көрсет\w*|тауып|бер|сал|жаса|send|show|find|give|get|me|some|few|real|nice|beautiful|pretty|generate|create|draw|paint|photo|photos|picture|pictures|image|images|pic|pics|from|internet|web|what|does|look|like|of|a|an|the|muéstrame|fotos|imágenes|zeig|mir|bilder|montre|des|fotoğraf|göster|给我看|图片|照片)(?=\s|$|[.,!?])/gi,
       " "
     )
     .replace(/[«»"'`?!.,;:()]/g, " ")
@@ -589,8 +589,87 @@ async function searchWikimediaImages(query: string): Promise<PrivateImageResult[
 }
 
 /**
+ * Live Bing Image Search (works reliably from cloud/Vercel IPs with 30+ real HD photos for ANY topic/language!).
+ * Extracts both fast Bing CDN thumbnails (tse*.mm.bing.net) and full HD murl links.
+ */
+async function searchBingImages(query: string): Promise<PrivateImageResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const res = await fetch(
+      `https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC2&first=1`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text();
+    const items: PrivateImageResult[] = [];
+    const seen = new Set<string>();
+
+    // Bing embeds JSON metadata inside m="{&quot;murl&quot;:&quot;...&quot;,&quot;turl&quot;:&quot;...&quot;,&quot;t&quot;:&quot;...&quot;}"
+    const metaBlocks = [...html.matchAll(/class="iusc"[^>]*?\sm="([^"]+)"/g)];
+    for (const match of metaBlocks) {
+      const unescaped = match[1]
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, "&")
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">");
+      try {
+        const parsed = JSON.parse(unescaped) as { murl?: string; turl?: string; t?: string };
+        const full = parseSafePublicHttpsUrl(parsed.murl || "")?.toString();
+        const thumb = parseSafePublicHttpsUrl(parsed.turl || parsed.murl || "")?.toString();
+        if (!full || !thumb) continue;
+        if (/\.svg(\?|$)|favicon|sprite|placeholder/i.test(full)) continue;
+        if (seen.has(full) || seen.has(thumb)) continue;
+        seen.add(full);
+        seen.add(thumb);
+        items.push({
+          title: String(parsed.t || query).replace(/\s+/g, " ").trim().slice(0, 80),
+          imageUrl: thumb,
+          fullUrl: full,
+          source: "bing-images",
+        });
+        if (items.length >= 6) break;
+      } catch {
+        // ignore malformed block
+      }
+    }
+
+    // Fallback regex extraction if class="iusc" order changed
+    if (items.length === 0) {
+      const murls = [...html.matchAll(/murl&quot;:&quot;(https:\/\/[^&]+?)&quot;/g)].map((m) => m[1]);
+      for (const raw of murls) {
+        const full = parseSafePublicHttpsUrl(raw)?.toString();
+        if (!full || /\.svg(\?|$)|favicon/i.test(full) || seen.has(full)) continue;
+        seen.add(full);
+        items.push({
+          title: query.slice(0, 80),
+          imageUrl: full,
+          fullUrl: full,
+          source: "bing-images",
+        });
+        if (items.length >= 6) break;
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Finds 4 real HD photos privately (no tracking, no API key needed) for ANY topic in ANY language
- * via DuckDuckGo Images (primary, 100+ real web results) + Wikipedia PageImages + Wikimedia + Openverse!
+ * via Bing Images (cloud-IP reliable, 30+ HD results!) + DuckDuckGo + Wikipedia + Wikimedia + Openverse!
  */
 export async function searchPrivateImages(rawPrompt: string): Promise<PrivateImageResult[]> {
   const { original, english, latin, hasCyrillic } = extractPhotoKeywords(rawPrompt);
@@ -600,7 +679,8 @@ export async function searchPrivateImages(rawPrompt: string): Promise<PrivateIma
       ? "ru"
       : "en";
 
-  const [ddgRes, wikiRes, ovRes, wmRes] = await Promise.all([
+  const [bingRes, ddgRes, wikiRes, ovRes, wmRes] = await Promise.all([
+    searchBingImages(original),
     searchDuckDuckGoImages(original),
     searchWikipediaImages(original, wikiLang),
     searchOpenverseImages(latin),
@@ -608,11 +688,13 @@ export async function searchPrivateImages(rawPrompt: string): Promise<PrivateIma
   ]);
 
   const ordered =
-    ddgRes.length >= 2
-      ? [...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
-      : hasCyrillic && english === original
-        ? [...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
-        : [...ddgRes, ...ovRes, ...wikiRes, ...wmRes];
+    bingRes.length >= 2
+      ? [...bingRes, ...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
+      : ddgRes.length >= 2
+        ? [...ddgRes, ...bingRes, ...wikiRes, ...wmRes, ...ovRes]
+        : hasCyrillic && english === original
+          ? [...bingRes, ...ddgRes, ...wikiRes, ...wmRes, ...ovRes]
+          : [...bingRes, ...ddgRes, ...ovRes, ...wikiRes, ...wmRes];
 
   const merged: PrivateImageResult[] = [];
   const seen = new Set<string>();
@@ -625,11 +707,12 @@ export async function searchPrivateImages(rawPrompt: string): Promise<PrivateIma
   }
 
   if (merged.length === 0) {
-    const [ddgLatin, fallbackEn] = await Promise.all([
-      searchDuckDuckGoImages(latin),
+    const shortTopic = original.split(/\s+/).slice(0, 2).join(" ");
+    const [bingShort, fallbackEn] = await Promise.all([
+      searchBingImages(shortTopic || latin),
       searchWikipediaImages(latin, "en"),
     ]);
-    for (const item of [...ddgLatin, ...fallbackEn]) {
+    for (const item of [...bingShort, ...fallbackEn]) {
       if (seen.has(item.imageUrl)) continue;
       seen.add(item.imageUrl);
       merged.push(item);

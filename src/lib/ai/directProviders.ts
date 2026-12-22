@@ -103,12 +103,14 @@ async function callSingleGeminiModel(args: {
   const hasMediaParts = Boolean(args.mediaParts && args.mediaParts.length > 0);
   const thinkingBudget = hasMediaParts
     ? 512
-    : args.reasoningLevel === "low"
-      ? 0
-      : args.reasoningLevel === "high"
-        ? 512
-        : 256;
-  generationConfig.thinkingConfig = { thinkingBudget };
+    : args.reasoningLevel === "high"
+      ? 512
+      : args.reasoningLevel === "medium"
+        ? 256
+        : null;
+  if (thinkingBudget !== null) {
+    generationConfig.thinkingConfig = { thinkingBudget };
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(8_000, args.timeoutMs));
@@ -544,6 +546,40 @@ export async function generateImageDirect(args: {
   } catch {
     // ignore
   }
+  // Final Tier 2 fallback: ask fast Gemini 3.5 Flash Lite to craft a rich, original 800x500 SVG artwork
+  // (sanitized against scripts/event handlers and returned as data:image/svg+xml;base64) so image generation
+  // ALWAYS succeeds inline in chat even on free-tier Gemini keys without paid Imagen billing!
+  try {
+    const svgRes = await executeGeminiDirect({
+      modelId: "direct:gemini-3.5-flash-lite",
+      systemPrompt:
+        "You are an award-winning digital illustrator. Create a rich, detailed, visually stunning vector artwork as a single standalone <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\" width=\"800\" height=\"500\">...</svg>. Use rich linear/radial gradients, atmospheric lighting, layered silhouettes, highlights, and fine composition matching the user's exact scene. Output ONLY raw valid <svg>...</svg> with ZERO markdown fences, ZERO text outside SVG, and ZERO <script> tags.",
+      messages: [{ role: "user", content: `Create a vivid high-detail artwork for: ${args.prompt}` }],
+      reasoningLevel: "low",
+      maxOutputTokens: 4096,
+      byok: args.byok,
+      timeoutMs: Math.min(14_000, args.timeoutMs ?? 14_000),
+    });
+    const svgMatch = svgRes.output.match(/<svg[\s\S]*?<\/svg>/i);
+    if (svgMatch) {
+      const sanitizedSvg = svgMatch[0]
+        .replace(/<script[\s\S]*?<\/script>/gi, "")
+        .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+        .replace(/javascript:/gi, "");
+      if (sanitizedSvg.length > 200) {
+        const b64 = Buffer.from(sanitizedSvg, "utf8").toString("base64");
+        return {
+          dataUrl: `data:image/svg+xml;base64,${b64}`,
+          mimeType: "image/svg+xml",
+          caption: "",
+          modelName: "gemini-3.5-vector-art",
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
   return null;
 }
 
@@ -596,11 +632,11 @@ export async function executeGeminiDirectStream(args: {
   const hasMediaParts = Boolean(args.mediaParts && args.mediaParts.length > 0);
   const thinkingBudget = hasMediaParts
     ? 512
-    : args.reasoningLevel === "low"
-      ? 0
-      : args.reasoningLevel === "high"
-        ? 512
-        : 256;
+    : args.reasoningLevel === "high"
+      ? 512
+      : args.reasoningLevel === "medium"
+        ? 256
+        : null;
 
   let lastErr: unknown = null;
   for (let i = 0; i < candidates.length; i++) {
@@ -608,8 +644,8 @@ export async function executeGeminiDirectStream(args: {
     const hasNext = i < candidates.length - 1;
     const totalTimeout =
       hasNext && !/lite/i.test(modelName)
-        ? Math.min(16_000, args.timeoutMs ?? 24_000)
-        : Math.min(args.timeoutMs ?? 34_000, 38_000);
+        ? Math.min(14_000, args.timeoutMs ?? 20_000)
+        : Math.min(args.timeoutMs ?? 30_000, 34_000);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(8_000, totalTimeout));
@@ -618,8 +654,10 @@ export async function executeGeminiDirectStream(args: {
       const cfg: Record<string, unknown> = {
         maxOutputTokens,
         temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
-        thinkingConfig: { thinkingBudget },
       };
+      if (thinkingBudget !== null) {
+        cfg.thinkingConfig = { thinkingBudget };
+      }
 
       const startStream = async (gCfg: Record<string, unknown>) =>
         fetch(

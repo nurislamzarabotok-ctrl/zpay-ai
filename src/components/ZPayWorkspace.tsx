@@ -3022,7 +3022,7 @@ export default function ZPayWorkspace() {
                                           <div className="flex shrink-0 items-center gap-1.5">
                                             <a
                                               href={proxiedSrc}
-                                              download={`${img.title.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "zpayai-photo"}.jpg`}
+                                              download={`${img.title.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "zpayai-photo"}.${img.imageUrl.startsWith("data:image/svg+xml") ? "svg" : img.imageUrl.startsWith("data:image/png") ? "png" : "jpg"}`}
                                               title={locale === "ru" ? "Скачать фото" : "Download image"}
                                               className="rounded-full p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
                                             >

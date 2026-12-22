@@ -684,7 +684,7 @@ export async function orchestratePrivateChat(
       .join("\n");
     systemPrompt += `\n\nACTIVE USER SKILLS (YOU MUST STRICTLY APPLY EVERY RULE BELOW IN THIS REPLY):\n${skillLines}`;
   }
-  if (input.useFileGenerator) {
+  if (input.useFileGenerator && !wantsImageGen && !wantsPhotoSearch) {
     systemPrompt += STRUCTURED_AGENT_RULES;
   }
   if (input.reasoningLevel === "low") {
