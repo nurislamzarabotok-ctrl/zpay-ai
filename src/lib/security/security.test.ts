@@ -57,7 +57,7 @@ describe("System Security Guards", () => {
     expect(() => sanitizeConversation([])).toThrow();
     expect(() => sanitizeConversation([{ role: "assistant", content: "only assistant" }])).toThrow();
     expect(() =>
-      sanitizeConversation([{ role: "user", content: "x".repeat(11000) }])
+      sanitizeConversation([{ role: "user", content: "x".repeat(33000) }])
     ).toThrow(/maximum length/);
   });
 
@@ -246,6 +246,6 @@ describe("System Security Guards", () => {
     expect(clean[clean.length - 1].content).toBe("Fix mouse look and enemies");
     // Most recent assistant turn keeps full HTML, older turns compacted so total stays fast & bounded
     expect(clean[clean.length - 2].content.length).toBeGreaterThan(14000);
-    expect(clean[1].content.length).toBeLessThan(2000);
+    expect(clean[1].content.length).toBeLessThan(2600);
   });
 });

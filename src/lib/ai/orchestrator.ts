@@ -584,10 +584,10 @@ export async function orchestratePrivateChat(
 
   const lastUserPrompt = input.messages[input.messages.length - 1].content;
   const attachmentBlock = input.attachments
-    .slice(0, 3)
+    .slice(0, 6)
     .map(
       (a) =>
-        `[Attached file: ${String(a.name || "file").slice(0, 120)}]\n${String(a.content || "").slice(0, 8000)}`
+        `[Attached file: ${String(a.name || "file").slice(0, 120)}]\n${String(a.content || "").slice(0, 14000)}`
     )
     .join("\n\n");
 
@@ -722,40 +722,75 @@ export async function orchestratePrivateChat(
     }
   }
 
-  // 2b. Private Web Search (skipped on pure coding/3D builds, photo requests, or uploaded files!)
+  // 2b. Private Web Search (strictly skipped on coding builds, photo requests, uploaded files,
+  // or vague short conversational follow-ups like "Give me the one that brings success!")
   let webSources: Array<{ title: string; url: string; snippet: string }> = [];
   const autoSearchTriggered =
     !heavyTask && !hasAttachment && !hasMedia && chatImages.length === 0 && shouldAutoWebSearch(lastUserPrompt);
+  const WEB_STOPWORDS = new Set([
+    "give", "make", "best", "that", "this", "with", "from", "have", "will", "would", "could",
+    "should", "what", "which", "about", "into", "your", "their", "them", "they", "some", "more",
+    "good", "great", "success", "idea", "plan", "business", "help", "please", "tell", "write",
+    "create", "build", "improve", "change", "continue", "next", "more", "answer", "explain",
+    "сделай", "напиши", "улучши", "помоги", "расскажи", "создай", "продолжи", "почему", "какой",
+    "какая", "какие", "лучше", "нужно", "можно", "бизнес", "план", "ответ", "пример", "давай",
+  ]);
+  const promptSearchTokens = lastUserPrompt
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !WEB_STOPWORDS.has(w));
+  const isVagueConversationalFollowUp =
+    input.messages.length > 1 &&
+    lastUserPrompt.trim().length < 95 &&
+    !autoSearchTriggered &&
+    promptSearchTokens.length < 2;
+
   const runWeb =
     !heavyTask &&
     !hasAttachment &&
     !hasMedia &&
     chatImages.length === 0 &&
-    (autoSearchTriggered || (input.useWebSearch && input.reasoningLevel !== "low"));
+    !isVagueConversationalFollowUp &&
+    (autoSearchTriggered ||
+      (input.useWebSearch && input.reasoningLevel !== "low" && promptSearchTokens.length >= 2));
 
   if (runWeb) {
     try {
-      const searchRes = await runPrivateWebSearch(
-        lastUserPrompt.trim().slice(0, 150),
+      const searchPromise = runPrivateWebSearch(
+        lastUserPrompt.trim().slice(0, 140),
         "duckduckgo",
         input.locale
       );
-      webSources = searchRes.results.slice(0, 5).map((r) => ({
-        title: r.title,
-        url: r.url,
-        snippet: r.snippet,
-      }));
-      if (webSources.length > 0) {
-        preSteps.push({
-          step: preSteps.length + 1,
-          name: autoSearchTriggered
-            ? `Auto Web Research (${searchRes.engine})`
-            : `Private Web Search (${searchRes.engine})`,
-          listingId: "private-web-search",
-          orderId: `web_${Date.now()}`,
-          costCents: 0,
-          status: "completed",
+      const searchRes = await Promise.race([
+        searchPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+      ]);
+      if (searchRes && Array.isArray(searchRes.results)) {
+        // Filter out unrelated random Wikipedia/DDG pages (requires at least 1 meaningful prompt token match!)
+        const relevant = searchRes.results.filter((r) => {
+          if (promptSearchTokens.length === 0) return false;
+          const hay = `${r.title} ${r.snippet}`.toLowerCase();
+          const matches = promptSearchTokens.filter((tok) => hay.includes(tok.slice(0, Math.max(4, tok.length - 1))));
+          return matches.length >= Math.min(2, promptSearchTokens.length) || (promptSearchTokens.length === 1 && matches.length >= 1);
         });
+        webSources = relevant.slice(0, 4).map((r) => ({
+          title: r.title,
+          url: r.url,
+          snippet: r.snippet,
+        }));
+        if (webSources.length > 0) {
+          preSteps.push({
+            step: preSteps.length + 1,
+            name: autoSearchTriggered
+              ? `Auto Web Research (${searchRes.engine})`
+              : `Private Web Search (${searchRes.engine})`,
+            listingId: "private-web-search",
+            orderId: `web_${Date.now()}`,
+            costCents: 0,
+            status: "completed",
+          });
+        }
       }
     } catch {
       // Non-blocking
@@ -832,7 +867,7 @@ export async function orchestratePrivateChat(
   }
   enrichedMessages[enrichedMessages.length - 1] = {
     role: "user",
-    content: turnParts.join("\n\n").slice(0, 16_000),
+    content: turnParts.join("\n\n").slice(0, 42_000),
   };
 
   // 4. Primary Multi-Provider Execution (Multimodal Vision / Direct 65K Gemini / OpenRouter / Overpay)
@@ -866,15 +901,34 @@ export async function orchestratePrivateChat(
     });
   } else if (isDirectGeminiReq) {
     if (hasGemini) {
-      mainRes = await executeGeminiDirect({
-        modelId: input.requestedModel,
-        systemPrompt,
-        messages: enrichedMessages,
-        reasoningLevel: input.reasoningLevel,
-        maxOutputTokens: heavyTask ? 65536 : 16384,
-        byok: input.byok,
-        timeoutMs: Math.min(60_000, deadlineMs - Date.now() - 2_000),
-      });
+      try {
+        mainRes = await executeGeminiDirect({
+          modelId: input.requestedModel,
+          systemPrompt,
+          messages: enrichedMessages,
+          reasoningLevel: input.reasoningLevel,
+          maxOutputTokens: heavyTask ? 32768 : 16384,
+          byok: input.byok,
+          timeoutMs: Math.min(28_000, deadlineMs - Date.now() - 12_000),
+        });
+      } catch (gemErr) {
+        if (hasOverpay && deadlineMs - Date.now() >= 10_000) {
+          const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
+          mainRes = await runResilientInference({
+            attemptQueue: fallbackQueue,
+            requestedModel: "auto",
+            maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+            spendAuthorizationId: input.spendAuthorizationId,
+            sessionId: input.invoiceId,
+            deadlineMs,
+            perAttemptCapMs: Math.min(20_000, deadlineMs - Date.now() - 1_500),
+            systemPrompt,
+            messages: enrichedMessages,
+          });
+        } else {
+          throw gemErr;
+        }
+      }
     } else if (hasOverpay) {
       // Graceful fallback to Overpay if GEMINI_API_KEY is not configured yet
       const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask });
@@ -885,7 +939,7 @@ export async function orchestratePrivateChat(
         spendAuthorizationId: input.spendAuthorizationId,
         sessionId: input.invoiceId,
         deadlineMs,
-        perAttemptCapMs: heavyTask ? 50_000 : 35_000,
+        perAttemptCapMs: heavyTask ? 36_000 : 25_000,
         systemPrompt,
         messages: enrichedMessages,
       });
@@ -898,28 +952,69 @@ export async function orchestratePrivateChat(
     }
   } else if (isOpenRouterReq) {
     if (hasOpenRouter) {
+      let orResult: OverpayOrderResult | null = null;
+      let orLastErr: unknown = null;
+      // Tight 15s cap per OpenRouter free call so flaky upstream providers NEVER hang the user!
       try {
-        mainRes = await executeOpenRouterDirect({
+        orResult = await executeOpenRouterDirect({
           modelId: input.requestedModel,
           systemPrompt,
           messages: enrichedMessages,
-          maxOutputTokens: heavyTask ? 32768 : 8192,
+          maxOutputTokens: heavyTask ? 16384 : 8192,
           byok: input.byok,
-          timeoutMs: Math.min(55_000, deadlineMs - Date.now() - 2_000),
+          timeoutMs: Math.min(15_000, deadlineMs - Date.now() - 14_000),
         });
       } catch (err) {
-        if (input.requestedModel !== "or:openrouter/free") {
-          mainRes = await executeOpenRouterDirect({
-            modelId: "or:openrouter/free",
+        orLastErr = err;
+        if (input.requestedModel !== "or:openrouter/free" && deadlineMs - Date.now() >= 18_000) {
+          try {
+            orResult = await executeOpenRouterDirect({
+              modelId: "or:openrouter/free",
+              systemPrompt,
+              messages: enrichedMessages,
+              maxOutputTokens: 8192,
+              byok: input.byok,
+              timeoutMs: Math.min(12_000, deadlineMs - Date.now() - 12_000),
+            });
+          } catch (err2) {
+            orLastErr = err2;
+          }
+        }
+      }
+      // Cross-provider safety net: if OpenRouter free timed out / 429'd, fail over cleanly to Gemini Direct or Overpay!
+      if (!orResult && hasGemini && deadlineMs - Date.now() >= 10_000) {
+        try {
+          orResult = await executeGeminiDirect({
+            modelId: "direct:gemini-3.5-flash-lite",
             systemPrompt,
             messages: enrichedMessages,
-            maxOutputTokens: 16384,
+            reasoningLevel: input.reasoningLevel,
+            maxOutputTokens: heavyTask ? 32768 : 16384,
             byok: input.byok,
-            timeoutMs: Math.min(40_000, deadlineMs - Date.now() - 2_000),
+            timeoutMs: Math.min(20_000, deadlineMs - Date.now() - 2_000),
           });
-        } else {
-          throw err;
+        } catch {
+          orResult = null;
         }
+      }
+      if (!orResult && hasOverpay && deadlineMs - Date.now() >= 8_000) {
+        const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask }).slice(0, 2);
+        orResult = await runResilientInference({
+          attemptQueue: fallbackQueue,
+          requestedModel: "auto",
+          maxTokensOverride: input.reasoningLevel === "low" ? 2048 : undefined,
+          spendAuthorizationId: input.spendAuthorizationId,
+          sessionId: input.invoiceId,
+          deadlineMs,
+          perAttemptCapMs: Math.min(18_000, deadlineMs - Date.now() - 1_500),
+          systemPrompt,
+          messages: enrichedMessages,
+        });
+      }
+      if (orResult) {
+        mainRes = orResult;
+      } else {
+        throw orLastErr;
       }
     } else if (hasOverpay) {
       const fallbackQueue = buildAttemptQueue({ requestedModel: "auto", heavyTask });
@@ -930,7 +1025,7 @@ export async function orchestratePrivateChat(
         spendAuthorizationId: input.spendAuthorizationId,
         sessionId: input.invoiceId,
         deadlineMs,
-        perAttemptCapMs: heavyTask ? 50_000 : 35_000,
+        perAttemptCapMs: heavyTask ? 36_000 : 25_000,
         systemPrompt,
         messages: enrichedMessages,
       });

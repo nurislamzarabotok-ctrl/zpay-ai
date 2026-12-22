@@ -2611,7 +2611,7 @@ export default function ZPayWorkspace() {
                       className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                     >
                       {msg.role === "user" ? (
-                        <div className="max-w-[90%] rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[14px] leading-relaxed sm:max-w-[85%] sm:rounded-3xl sm:px-4 sm:py-3">
+                        <div className="min-w-0 max-w-[90%] overflow-hidden break-words rounded-2xl border border-[var(--border-main)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-[14px] leading-relaxed sm:max-w-[85%] sm:rounded-3xl sm:px-4 sm:py-3">
                           {msg.attachmentPreview && (
                             <button
                               type="button"
@@ -2636,26 +2636,32 @@ export default function ZPayWorkspace() {
                             </button>
                           )}
                           {msg.attachmentName && (
-                            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                              <FileCheck2 className="h-3 w-3 text-[var(--accent-green)]" />
-                              <span>{msg.attachmentName}</span>
+                            <div
+                              title={msg.attachmentName}
+                              className="mb-1.5 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                            >
+                              <FileCheck2 className="h-3 w-3 shrink-0 text-[var(--accent-green)]" />
+                              <span className="min-w-0 truncate">{msg.attachmentName}</span>
                               {msg.attachmentSizeKb && (
-                                <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
                                   · {msg.attachmentSizeKb} KB
                                 </span>
                               )}
                             </div>
                           )}
-                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                          <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                         </div>
                         ) : (
-                          <div className="w-full space-y-3">
+                          <div className="w-full min-w-0 max-w-full space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
                                 <ZPayLogo size={24} />
-                                <span className="text-[13px] font-semibold">ZPayAI</span>
+                                <span className="shrink-0 text-[13px] font-semibold">ZPayAI</span>
                                 {msg.model && (
-                                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                  <span
+                                    title={msg.model}
+                                    className="min-w-0 truncate font-mono text-[11px] text-[var(--text-muted)]"
+                                  >
                                     {msg.model}
                                   </span>
                                 )}
@@ -2736,7 +2742,7 @@ export default function ZPayWorkspace() {
                               </div>
                             )}
 
-                            <div className="theme-surface rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 sm:p-5">
+                            <div className="theme-surface min-w-0 overflow-x-hidden break-words rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4 sm:p-5">
                               <MarkdownRenderer
                                 content={
                                   stripProtocolBlocksFromChat(msg.content) ||
@@ -2790,11 +2796,11 @@ export default function ZPayWorkspace() {
 
                             {/* Instant Per-File Download & Folder Studio Cards right inside Chat */}
                             {msg.artifacts && msg.artifacts.length > 0 && (
-                              <div className="theme-surface space-y-2 rounded-2xl border border-[var(--accent-gold)]/55 bg-[var(--accent-gold-soft)]/35 p-3.5">
+                              <div className="theme-surface min-w-0 max-w-full space-y-2 overflow-hidden rounded-2xl border border-[var(--accent-gold)]/55 bg-[var(--accent-gold-soft)]/35 p-3 sm:p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
-                                    <FolderOpen className="h-4 w-4 text-[var(--accent-gold)]" />
-                                    <span>
+                                  <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                                    <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent-gold)]" />
+                                    <span className="truncate">
                                       {locale === "ru"
                                         ? `Готовые файлы (${msg.artifacts.length})`
                                         : locale === "kz"
@@ -2802,7 +2808,7 @@ export default function ZPayWorkspace() {
                                           : `Ready files (${msg.artifacts.length})`}
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex shrink-0 items-center gap-1.5">
                                     <button
                                       onClick={() => {
                                         setStudioFiles((prev) => {
@@ -2830,22 +2836,30 @@ export default function ZPayWorkspace() {
                                   </div>
                                 </div>
 
-                                <div className="grid gap-2 sm:grid-cols-2">
+                                <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                                   {msg.artifacts.map((art) => (
                                     <div
                                       key={art.path}
-                                      className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-3 py-2"
+                                      className="flex min-w-0 max-w-full items-center justify-between gap-2 overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-2 sm:px-3"
                                     >
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5 truncate text-[12px] font-semibold text-[var(--text-primary)]">
-                                          <span className="truncate">{art.path.split("/").pop()}</span>
+                                      <div className="min-w-0 flex-1 overflow-hidden">
+                                        <div
+                                          title={art.path}
+                                          className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]"
+                                        >
+                                          <span className="min-w-0 flex-1 truncate">
+                                            {art.path.split("/").pop()}
+                                          </span>
                                           {art.truncated && (
                                             <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-600">
                                               cut
                                             </span>
                                           )}
                                         </div>
-                                        <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                        <div
+                                          title={art.path}
+                                          className="truncate font-mono text-[10px] text-[var(--text-muted)]"
+                                        >
                                           {art.path}
                                         </div>
                                       </div>
@@ -2907,14 +2921,17 @@ export default function ZPayWorkspace() {
                                         )}
                                         <button
                                           onClick={() => downloadSingleArtifact(art)}
-                                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--btn-primary-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--btn-primary-fg)]"
+                                          title={locale === "ru" ? "Скачать" : "Save"}
+                                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--btn-primary-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--btn-primary-fg)] sm:px-2.5"
                                         >
                                           <Download className="h-3 w-3" />
-                                          {locale === "ru"
-                                            ? "Скачать"
-                                            : locale === "kz"
-                                              ? "Жүктеу"
-                                              : "Save"}
+                                          <span className="hidden sm:inline">
+                                            {locale === "ru"
+                                              ? "Скачать"
+                                              : locale === "kz"
+                                                ? "Жүктеу"
+                                                : "Save"}
+                                          </span>
                                         </button>
                                       </div>
                                     </div>
@@ -2925,12 +2942,13 @@ export default function ZPayWorkspace() {
 
                             {/* Private Web Search Sources (click opens directly in Right Browser) */}
                             {msg.webSources && msg.webSources.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                                 {msg.webSources.map((src, sIdx) => (
                                   <button
                                     key={`${src.url}_${sIdx}`}
                                     onClick={() => openUrlInSideBrowser(src.url)}
-                                    className="inline-flex max-w-[230px] items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)]"
+                                    title={src.title}
+                                    className="inline-flex max-w-[195px] min-w-0 items-center gap-1 rounded-full border border-[var(--border-main)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-gold)] hover:text-[var(--text-primary)] sm:max-w-[230px]"
                                   >
                                     <Globe className="h-3 w-3 shrink-0 text-[var(--accent-gold)]" />
                                     <span className="truncate">{src.title}</span>

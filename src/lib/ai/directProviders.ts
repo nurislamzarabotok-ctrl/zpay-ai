@@ -95,21 +95,19 @@ async function callSingleGeminiModel(args: {
   });
 
   const generationConfig: Record<string, unknown> = {
-    maxOutputTokens: Math.min(16384, args.maxOutputTokens),
+    maxOutputTokens: Math.min(32768, args.maxOutputTokens),
     temperature: args.reasoningLevel === "low" ? 0.3 : 0.6,
   };
-  // Bound internal thinking so Gemini 3.5 NEVER spends 50s silently thinking on follow-up code edits!
+  // Tightly bound internal thinking so Gemini 3.5 NEVER spends 25-50s silently thinking before outputting!
   // Note: Gemini 3.5 rejects thinkingBudget: 0 when multimodal inlineData (photo/video) is attached.
   const hasMediaParts = Boolean(args.mediaParts && args.mediaParts.length > 0);
   const thinkingBudget = hasMediaParts
-    ? args.reasoningLevel === "high"
-      ? 1024
-      : 512
+    ? 512
     : args.reasoningLevel === "low"
       ? 0
       : args.reasoningLevel === "high"
-        ? 1536
-        : 512;
+        ? 512
+        : 256;
   generationConfig.thinkingConfig = { thinkingBudget };
 
   const controller = new AbortController();
@@ -158,8 +156,12 @@ async function callSingleGeminiModel(args: {
         `Gemini API error (${res.status})`;
       const isDeprecatedOrMissing =
         res.status === 404 ||
+        res.status === 429 ||
+        res.status === 500 ||
+        res.status === 502 ||
         res.status === 503 ||
-        /no longer available|not found|not supported|deprecated|high demand|overloaded/i.test(msg);
+        res.status === 504 ||
+        /no longer available|not found|not supported|deprecated|high demand|overloaded|quota|rate limit/i.test(msg);
       throw new OverpayApiError(
         msg,
         res.status,
@@ -252,7 +254,7 @@ export async function executeGeminiDirect(args: {
   }
 
   const requested = args.modelId.replace(/^direct:/, "").trim() || "gemini-3.5-flash-lite";
-  const maxOutputTokens = Math.min(16384, Math.max(2048, args.maxOutputTokens ?? 16384));
+  const maxOutputTokens = Math.min(32768, Math.max(2048, args.maxOutputTokens ?? 16384));
   const candidates = [
     requested,
     "gemini-3.5-flash-lite",
@@ -261,7 +263,14 @@ export async function executeGeminiDirect(args: {
   ].filter((m, idx, arr) => arr.indexOf(m) === idx);
 
   let lastErr: unknown = null;
-  for (const modelName of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const modelName = candidates[i];
+    const hasNextFallback = i < candidates.length - 1;
+    // Cap slow/heavy non-lite primary attempt to 16s so if gemini-3.5-flash stalls, it fails over instantly to flash-lite!
+    const attemptTimeout =
+      hasNextFallback && !/lite/i.test(modelName)
+        ? Math.min(16_000, args.timeoutMs ?? 24_000)
+        : Math.min(args.timeoutMs ?? 28_000, 32_000);
     try {
       return await callSingleGeminiModel({
         apiKey,
@@ -271,11 +280,17 @@ export async function executeGeminiDirect(args: {
         mediaParts: args.mediaParts,
         reasoningLevel: args.reasoningLevel,
         maxOutputTokens,
-        timeoutMs: args.timeoutMs ?? 55_000,
+        timeoutMs: attemptTimeout,
       });
     } catch (err) {
       lastErr = err;
-      if (err instanceof OverpayApiError && err.code === "gemini_model_unavailable") {
+      if (
+        err instanceof OverpayApiError &&
+        (err.code === "gemini_model_unavailable" ||
+          err.code === "gemini_timeout" ||
+          err.code === "empty_output" ||
+          err.code === "gemini_network_error")
+      ) {
         continue;
       }
       throw err;

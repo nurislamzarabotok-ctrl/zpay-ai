@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 
   const rl = checkRateLimit({
     key: getClientRateKey(req, "chat"),
-    limit: 50,
+    limit: 120,
     windowMs: 5 * 60_000,
   });
   if (!rl.allowed) {
